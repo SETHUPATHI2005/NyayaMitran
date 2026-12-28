@@ -1,21 +1,37 @@
 """NyayaMithra FastAPI app with auth, chat, document generation, and legal aid search."""
-from datetime import datetime
+
 import hashlib
 import json
+import logging
 import os
-from pathlib import Path
 import secrets
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 import uvicorn
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from passlib.context import CryptContext
 from pydantic import BaseModel, Field
 
+from document_service import generate_document, list_templates
 from llm_service import LLMService
 from rag_service import RAGService
+
+logger = logging.getLogger(__name__)
+
+app = FastAPI(
+    title="NyayaMithra API",
+    description="AI-powered legal guidance API for India",
+    version="1.0.0",
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
+)
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 app = FastAPI(
@@ -27,7 +43,11 @@ app = FastAPI(
 )
 
 allowed_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
-cors_origins = ["*"] if allowed_origins == "*" else [o.strip() for o in allowed_origins.split(",") if o.strip()]
+cors_origins = (
+    ["*"]
+    if allowed_origins == "*"
+    else [o.strip() for o in allowed_origins.split(",") if o.strip()]
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -36,6 +56,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=()"
+    return response
+
 
 rag_service = RAGService()
 llm_service = LLMService()
@@ -168,8 +199,21 @@ def _normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
-def _hash_password(password: str, salt: str) -> str:
-    return hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
+def _hash_password(password: str) -> str:
+    return pwd_context.hash(password)
+
+
+def _verify_password(password: str, password_hash: str) -> bool:
+    return pwd_context.verify(password, password_hash)
+
+
+def _is_bcrypt_hash(password_hash: str) -> bool:
+    return password_hash.startswith("$2")
+
+
+def _verify_legacy_password(password: str, password_hash: str, salt: str) -> bool:
+    computed = hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
+    return secrets.compare_digest(computed, password_hash)
 
 
 def _build_suggested_actions(answer: str) -> List[Dict[str, str]]:
@@ -216,27 +260,15 @@ def _build_suggested_actions(answer: str) -> List[Dict[str, str]]:
     return actions[:3]
 
 
-def _generate_document_text(template: str, fields: Dict[str, Any], language: str) -> str:
-    today = datetime.now().strftime("%d %B %Y")
-    lines = [f"Date: {today}", "", f"Template: {template}", ""]
-    lines.append("Details:")
-    for key, value in fields.items():
-        cleaned = str(value).strip()
-        if cleaned:
-            lines.append(f"- {key}: {cleaned}")
-    lines.extend(
-        [
-            "",
-            "Declaration:",
-            "I state that the above information is true to the best of my knowledge.",
-            "",
-            "Signature:",
-            fields.get("name", "[Applicant Name]"),
-            "",
-            f"Language requested: {language}",
-        ]
-    )
-    return "\n".join(lines)
+@app.post("/api/document/generate")
+def generate_document_endpoint(req: DocumentRequest) -> Dict[str, str]:
+    document = generate_document(req.template, req.fields, req.language)
+    return {"document": document}
+
+
+@app.get("/api/document/templates")
+def list_document_templates() -> Dict[str, Any]:
+    return {"templates": list_templates()}
 
 
 @app.get("/api/health")
@@ -259,17 +291,19 @@ def register(req: RegisterRequest) -> JSONResponse:
             status_code=409,
         )
 
-    salt = secrets.token_hex(16)
     users[email] = {
         "full_name": req.full_name.strip(),
         "email": email,
-        "salt": salt,
-        "password_hash": _hash_password(req.password, salt),
-        "created_at": datetime.utcnow().isoformat() + "Z",
+        "password_hash": _hash_password(req.password),
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     _save_users(users)
     return JSONResponse(
-        {"success": True, "message": "Registration successful.", "user": {"full_name": users[email]["full_name"], "email": email}}
+        {
+            "success": True,
+            "message": "Registration successful.",
+            "user": {"full_name": users[email]["full_name"], "email": email},
+        }
     )
 
 
@@ -285,8 +319,17 @@ def login(req: LoginRequest) -> JSONResponse:
         )
 
     expected = user.get("password_hash", "")
-    computed = _hash_password(req.password, user.get("salt", ""))
-    if computed != expected:
+    salt = user.get("salt", "")
+    if _is_bcrypt_hash(expected):
+        ok = _verify_password(req.password, expected)
+    else:
+        ok = _verify_legacy_password(req.password, expected, salt)
+        if ok:
+            # Migrate legacy SHA-256 hash to bcrypt on successful login.
+            user["password_hash"] = _hash_password(req.password)
+            user.pop("salt", None)
+            _save_users(users)
+    if not ok:
         return JSONResponse(
             {"success": False, "message": "Invalid email or password."},
             status_code=401,
@@ -331,12 +374,6 @@ def chat(req: ChatRequest) -> JSONResponse:
     )
 
 
-@app.post("/api/document/generate")
-def generate_document(req: DocumentRequest) -> Dict[str, str]:
-    document = _generate_document_text(req.template, req.fields, req.language)
-    return {"document": document}
-
-
 @app.get("/api/legal-aid/search")
 def search_legal_aid(
     location: str = Query(..., min_length=2),
@@ -354,4 +391,3 @@ app.mount("/", StaticFiles(directory=".", html=True), name="frontend")
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
-

@@ -32,7 +32,17 @@ function Resolve-PythonLauncher {
 
 function New-VenvIfMissing {
   if (Test-Path ".venv\Scripts\python.exe") {
-    return
+    try {
+      & ".venv\Scripts\python.exe" -c "import sys" *> $null
+      if ($LASTEXITCODE -eq 0) {
+        return
+      }
+    } catch {
+      Write-Host "Existing virtual environment is unusable. Recreating it." -ForegroundColor Yellow
+    }
+
+    Write-Step "Recreating unusable virtual environment (.venv)"
+    Remove-Item -Recurse -Force ".venv"
   }
 
   Write-Step "Creating virtual environment (.venv)"

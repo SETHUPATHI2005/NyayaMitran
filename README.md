@@ -7,44 +7,26 @@ AI-powered legal assistance for every Indian citizen. Free, multilingual, always
 ## 📁 Project Structure
 
 ```
-legalai/
-├── frontend/                   # Plain HTML/CSS/JS
-│   ├── index.html              # Landing page
-│   ├── chat.html               # AI chat interface
-│   ├── document.html           # Legal document generator
-│   ├── aid.html                # Nearby legal aid finder
-│   ├── css/
-│   │   ├── global.css          # Shared styles, nav, buttons
-│   │   ├── landing.css         # Landing page styles
-│   │   ├── chat.css            # Chat interface styles
-│   │   ├── document.css        # Document generator styles
-│   │   └── aid.css             # Legal aid finder styles
-│   └── js/
-│       ├── nav.js              # Navigation behaviour
-│       ├── landing.js          # Landing page animations
-│       ├── chat.js             # Chat + voice + API calls
-│       ├── document.js         # Document templates + generator
-│       └── aid.js              # Aid search + map
-│
-└── backend/                    # FastAPI Python
-    ├── main.py                 # App entry point
-    ├── requirements.txt
-    ├── .env.example            # Copy to .env and fill keys
-    ├── routers/
-    │   ├── chat.py             # POST /api/chat
-    │   ├── document.py         # POST /api/document/generate
-    │   ├── legal_aid.py        # GET  /api/legal-aid/search
-    │   └── health.py           # GET  /api/health
-    ├── models/
-    │   └── schemas.py          # Pydantic request/response models
-    ├── services/
-    │   ├── rag_service.py      # Vector search (FAISS) + keyword fallback
-    │   ├── llm_service.py      # Hugging Face / OpenAI / rule-based
-    │   ├── language_service.py # Language detection + translation
-    │   ├── document_service.py # 13 legal document templates
-    │   └── legal_aid_service.py# Legal aid search (Google Places / seed)
-    └── data/
-        └── (place .json knowledge base files here)
+NyayaMitran/
+├── main.py                      # FastAPI app (auth, chat, documents, legal aid)
+├── document_service.py          # 13 legal document templates + drafting
+├── llm_service.py               # Hugging Face / OpenAI / rule-based + translation
+├── rag_service.py               # Vector search (FAISS) + keyword fallback
+├── build_indian_laws_dataset.py # Scrape/build the legal knowledge JSON
+├── install_offline_language_packs.py
+├── dev.ps1 / start.bat          # Windows one-command setup + run
+├── requirements.txt             # Runtime dependencies
+├── requirements-dev.txt         # Test/lint dependencies
+├── pyproject.toml               # ruff + pytest configuration
+├── .env.example                 # Copy to .env and fill keys
+├── .gitignore
+├── .github/workflows/ci.yml     # CI: lint + format + test (Python 3.11–3.13)
+├── tests/                       # pytest suite (documents + API)
+├── data/indian_laws_en.json     # Legal knowledge base (RAG corpus)
+├── users.json                   # User accounts (local runtime data)
+├── index.html / chat.html / document.html / aid.html / dashboard.html
+├── login.html / register.html / about.html / privacy.html
+└── *.css / *.js                 # Frontend styles + behaviour
 ```
 
 ---
@@ -129,6 +111,19 @@ uvicorn main:app --reload --port 8000
 ```
 
 API docs available at: **http://localhost:8000/api/docs**
+
+---
+
+## 🧪 Development & Testing
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest            # run the test suite
+python -m ruff check .      # lint
+python -m ruff format .     # format
+```
+
+The test suite covers document generation (all 13 templates + fallback) and the API (health, templates, document generation, auth including legacy password-hash migration, and corpus coverage). CI (`.github/workflows/ci.yml`) runs lint, format check, and tests on Python 3.11/3.12/3.13.
 
 ---
 

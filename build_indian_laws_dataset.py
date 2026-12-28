@@ -9,6 +9,7 @@ Outputs:
 - data/indian_laws_en.json
 - data/indian_laws_multilingual.json (optional)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -25,7 +26,6 @@ from urllib.parse import urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
-
 
 SEED_URLS = [
     "https://www.mha.gov.in/en/acts",
@@ -116,9 +116,10 @@ def fetch_html(session: requests.Session, url: str) -> Optional[str]:
         resp.raise_for_status()
         if "text/html" not in resp.headers.get("Content-Type", ""):
             return None
-        return resp.text
     except Exception:
         return None
+    else:
+        return resp.text
 
 
 def sanitize_text(text: str) -> str:
@@ -309,7 +310,9 @@ def translate_records(
         for i, rec in enumerate(selected, start=1):
             text = rec["text"]
             try:
-                t_text = translator.translate(text, target_lang_code=lang_code, target_lang_name=lang_name)
+                t_text = translator.translate(
+                    text, target_lang_code=lang_code, target_lang_name=lang_name
+                )
                 new_rec = dict(rec)
                 new_rec["text"] = t_text
                 new_rec["language"] = lang_code
@@ -327,7 +330,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--chunk-chars", type=int, default=2200, help="Chunk size in characters.")
     p.add_argument("--overlap-chars", type=int, default=250, help="Chunk overlap in characters.")
     p.add_argument("--sleep", type=float, default=0.25, help="Delay between downloads (seconds).")
-    p.add_argument("--translate-langs", type=str, default="", help="Comma-separated language codes (e.g. hi,bn,ta).")
+    p.add_argument(
+        "--translate-langs",
+        type=str,
+        default="",
+        help="Comma-separated language codes (e.g. hi,bn,ta).",
+    )
     p.add_argument(
         "--translate-max-records",
         type=int,
@@ -367,7 +375,9 @@ def main() -> None:
     if translated:
         multi_records = records_en + translated
         multi_path = data_dir / "indian_laws_multilingual.json"
-        multi_path.write_text(json.dumps(multi_records, ensure_ascii=False, indent=2), encoding="utf-8")
+        multi_path.write_text(
+            json.dumps(multi_records, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         print(f"[done] Wrote {len(multi_records)} multilingual records to {multi_path}")
 
 

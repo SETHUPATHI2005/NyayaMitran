@@ -4,6 +4,7 @@ Install Argos Translate language packs for offline translation.
 Example:
   python install_offline_language_packs.py --langs hi,bn,ta,te,mr,gu,kn,ml,or,pa,ur
 """
+
 from __future__ import annotations
 
 import argparse
@@ -36,14 +37,15 @@ def pick_best_package(from_code: str, to_code: str, packages: List[argostranslat
 def has_installed_translation(from_code: str, to_code: str) -> bool:
     try:
         langs = argostranslate.translate.get_installed_languages()
-        from_lang = next((l for l in langs if l.code == from_code), None)
-        to_lang = next((l for l in langs if l.code == to_code), None)
+        from_lang = next((lang for lang in langs if lang.code == from_code), None)
+        to_lang = next((lang for lang in langs if lang.code == to_code), None)
         if not from_lang or not to_lang:
             return False
         from_lang.get_translation(to_lang)
-        return True
     except Exception:
         return False
+    else:
+        return True
 
 
 def main() -> None:

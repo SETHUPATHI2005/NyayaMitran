@@ -1,6 +1,7 @@
 """
 LLM integration (Hugging Face + OpenAI-compatible fallback).
 """
+
 import logging
 import os
 import re
@@ -210,7 +211,7 @@ class LLMService:
         question: str,
         context: List[Dict],
         history: str = "",
-        user_location: str = None,
+        user_location: str | None = None,
         response_language: str = "English",
     ) -> Tuple[str, List[str], float]:
         """Returns (answer_text, laws_cited, confidence_score)."""
@@ -219,9 +220,13 @@ class LLMService:
         logger.info("LLM: Requested language code=%s label=%s", code, label)
 
         if self.use_hf:
-            answer, laws, confidence = self._hf_generate(question, context, history, user_location, "English")
+            answer, laws, confidence = self._hf_generate(
+                question, context, history, user_location, "English"
+            )
         elif self.use_openai:
-            answer, laws, confidence = self._openai_generate(question, context, history, user_location, "English")
+            answer, laws, confidence = self._openai_generate(
+                question, context, history, user_location, "English"
+            )
         else:
             answer, laws, confidence = self._fallback_generate(question, context)
 
@@ -235,7 +240,9 @@ class LLMService:
         Accepts either ISO codes (e.g. 'hi') or labels (e.g. 'Hindi').
         Falls back to English when unknown.
         """
-        if isinstance(response_language, str) and re.match(r"^[a-z]{2,3}(-[A-Z]{2})?$", response_language):
+        if isinstance(response_language, str) and re.match(
+            r"^[a-z]{2,3}(-[A-Z]{2})?$", response_language
+        ):
             code = response_language.split("-")[0]
             label = CODE_TO_LABEL.get(code, CODE_TO_LABEL.get("default", "English"))
             return code, label
@@ -253,7 +260,9 @@ class LLMService:
 
     def _hf_generate(self, question, context, history, user_location, response_language):
         context_text = self._format_context(context)
-        prompt = self._build_prompt(question, context_text, history, user_location, response_language)
+        prompt = self._build_prompt(
+            question, context_text, history, user_location, response_language
+        )
 
         try:
             resp = requests.post(
@@ -282,10 +291,11 @@ class LLMService:
 
             laws = self._extract_laws(answer)
             confidence = 0.82 if laws else 0.65
-            return answer, laws, confidence
-        except Exception as exc:
-            logger.error("HF API error: %s", exc)
+        except Exception:
+            logger.exception("HF API error")
             return self._fallback_generate(question, context)
+        else:
+            return answer, laws, confidence
 
     def _openai_generate(self, question, context, history, user_location, response_language):
         try:
@@ -319,12 +329,15 @@ class LLMService:
             )
             answer = resp.choices[0].message.content.strip()
             laws = self._extract_laws(answer)
-            return answer, laws, 0.88
-        except Exception as exc:
-            logger.error("OpenAI API error: %s", exc)
+        except Exception:
+            logger.exception("OpenAI API error")
             return self._fallback_generate(question, context)
+        else:
+            return answer, laws, 0.88
 
-    def _fallback_generate(self, question: str, context: List[Dict], response_language: str = "English") -> Tuple[str, List[str], float]:
+    def _fallback_generate(
+        self, question: str, context: List[Dict], response_language: str = "English"
+    ) -> Tuple[str, List[str], float]:
         if not context:
             msg = (
                 "I could not find specific information for this legal question. "
@@ -430,7 +443,9 @@ USER QUESTION: {question} [/INST]"""
         # response_language may be an ISO code (e.g. 'hi', 'en') sent from frontend
         # or a language label (e.g. 'Hindi', 'English'). Accept both forms.
         # If it's already an ISO-like code, use it directly; otherwise map the label.
-        if isinstance(response_language, str) and re.match(r"^[a-z]{2,3}(-[A-Z]{2})?$", response_language):
+        if isinstance(response_language, str) and re.match(
+            r"^[a-z]{2,3}(-[A-Z]{2})?$", response_language
+        ):
             lang_code = response_language.split("-")[0]
         else:
             lang_code = LANGUAGE_TO_CODE.get(response_language, "en")
@@ -460,10 +475,11 @@ USER QUESTION: {question} [/INST]"""
             resp.raise_for_status()
             data = resp.json()
             translated = "".join(part[0] for part in data[0] if part and part[0])
-            return translated or text
-        except Exception as exc:
-            logger.warning("Fallback translation failed (%s): %s", response_language, exc)
+        except Exception:
+            logger.warning("Fallback translation failed (%s)", response_language)
             return text
+        else:
+            return translated or text
 
     def _translate_offline(self, text: str, from_code: str, to_code: str) -> str:
         """Translate using local Argos packages. Returns empty string if unavailable."""
@@ -471,8 +487,8 @@ USER QUESTION: {question} [/INST]"""
             return ""
         try:
             langs = self.argos_translate.get_installed_languages()
-            from_lang = next((l for l in langs if l.code == from_code), None)
-            to_lang = next((l for l in langs if l.code == to_code), None)
+            from_lang = next((lang for lang in langs if lang.code == from_code), None)
+            to_lang = next((lang for lang in langs if lang.code == to_code), None)
             if not from_lang or not to_lang:
                 return ""
             translation = from_lang.get_translation(to_lang)
@@ -480,4 +496,3 @@ USER QUESTION: {question} [/INST]"""
         except Exception as exc:
             logger.warning("Offline translation failed (%s -> %s): %s", from_code, to_code, exc)
             return ""
-
