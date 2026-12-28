@@ -13,6 +13,7 @@ import main as app_module
 def client(tmp_path, monkeypatch):
     # Isolate users.json so tests don't touch real data.
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     (tmp_path / "users.json").write_text("{}", encoding="utf-8")
     return TestClient(app_module.app)
 

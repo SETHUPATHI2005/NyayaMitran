@@ -16,3 +16,4 @@ env/
 
 # Secrets / local data
 .env
+users.json

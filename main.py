@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
+import psycopg
 import uvicorn
+from dotenv import load_dotenv
 from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -20,6 +22,8 @@ from pydantic import BaseModel, Field
 from document_service import generate_document, list_templates
 from llm_service import LLMService
 from rag_service import RAGService
+
+load_dotenv()
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +183,72 @@ LEGAL_AID_RESULTS = [
 ]
 
 
+def _database_url() -> str:
+    return os.getenv("DATABASE_URL", "").strip()
+
+
+def _ensure_users_table() -> None:
+    database_url = _database_url()
+    if not database_url:
+        return
+    with psycopg.connect(database_url) as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                email TEXT PRIMARY KEY,
+                full_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                salt TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS salt TEXT")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_users_created_at ON users (created_at)")
+
+
+def _load_users_from_database() -> Dict[str, Dict[str, str]]:
+    with psycopg.connect(_database_url()) as connection:
+        rows = connection.execute(
+            "SELECT email, full_name, password_hash, COALESCE(salt, ''), created_at FROM users"
+        ).fetchall()
+    return {
+        str(row[0]): {
+            "full_name": str(row[1]),
+            "email": str(row[0]),
+            "password_hash": str(row[2]),
+            "salt": str(row[3]),
+            "created_at": str(row[4]),
+        }
+        for row in rows
+    }
+
+
+def _save_user_to_database(user: Dict[str, str]) -> None:
+    with psycopg.connect(_database_url()) as connection:
+        connection.execute(
+            """
+            INSERT INTO users (email, full_name, password_hash, salt, created_at)
+            VALUES (%s, %s, %s, NULLIF(%s, ''), %s)
+            ON CONFLICT (email) DO UPDATE SET
+                full_name = EXCLUDED.full_name,
+                password_hash = EXCLUDED.password_hash,
+                salt = EXCLUDED.salt,
+                created_at = EXCLUDED.created_at
+            """,
+            (
+                user["email"],
+                user["full_name"],
+                user["password_hash"],
+                user.get("salt", ""),
+                user["created_at"],
+            ),
+        )
+
+
 def _load_users() -> Dict[str, Dict[str, str]]:
+    if _database_url():
+        return _load_users_from_database()
     if not USERS_FILE.exists():
         return {}
     try:
@@ -191,8 +260,44 @@ def _load_users() -> Dict[str, Dict[str, str]]:
 
 
 def _save_users(users: Dict[str, Dict[str, str]]) -> None:
+    if _database_url():
+        for user in users.values():
+            _save_user_to_database(user)
+        return
     with USERS_FILE.open("w", encoding="utf-8") as fp:
         json.dump(users, fp, ensure_ascii=False, indent=2)
+
+
+@app.on_event("startup")
+def migrate_users_to_database() -> None:
+    _ensure_users_table()
+    if not _database_url() or not USERS_FILE.exists():
+        return
+    try:
+        with USERS_FILE.open("r", encoding="utf-8") as fp:
+            users = json.load(fp)
+        if not isinstance(users, dict):
+            return
+        for email, user in users.items():
+            if not isinstance(user, dict):
+                continue
+            password_hash = str(user.get("password_hash", ""))
+            if not password_hash:
+                continue
+            _save_user_to_database(
+                {
+                    "email": str(user.get("email", email)).strip().lower(),
+                    "full_name": str(user.get("full_name", "")),
+                    "password_hash": password_hash,
+                    "salt": str(user.get("salt", "")),
+                    "created_at": str(
+                        user.get("created_at", datetime.now(timezone.utc).isoformat())
+                    ),
+                }
+            )
+        logger.info("Migrated %d local user records to Neon PostgreSQL.", len(users))
+    except Exception:
+        logger.exception("Unable to migrate local users to Neon.")
 
 
 def _normalize_email(email: str) -> str:
