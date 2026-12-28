@@ -1,65 +1,74 @@
-"""Tests for nearby legal-aid lookup and distance calculation."""
+"""Tests for Google Places legal-aid lookup and distance calculation."""
 
 import pytest
+import requests
 
 import legal_aid_service
 
 
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, status_code=200):
         self.payload = payload
+        self.status_code = status_code
 
     def raise_for_status(self):
-        pass
+        if self.status_code >= 400:
+            raise requests.HTTPError(response=self)
 
     def json(self):
         return self.payload
 
 
-def test_search_uses_mapped_coordinates_and_calculates_distance(monkeypatch):
-    monkeypatch.setattr(
-        legal_aid_service.requests,
-        "post",
-        lambda *args, **kwargs: FakeResponse(
-            {
-                "elements": [
-                    {
-                        "type": "node",
-                        "id": 1,
-                        "lat": 12.9716,
-                        "lon": 77.5946,
-                        "tags": {
-                            "name": "District Legal Services Authority",
-                            "addr:city": "Bengaluru",
-                            "phone": "+91 80 2222 3333",
-                        },
-                    },
-                    {
-                        "type": "node",
-                        "id": 2,
-                        "lat": 13.8,
-                        "lon": 77.5946,
-                        "tags": {"name": "Consumer Court"},
-                    },
-                ]
-            }
-        ),
-    )
+def _place(place_id, name, latitude, longitude):
+    return {
+        "id": place_id,
+        "displayName": {"text": name},
+        "formattedAddress": "Court Road, Bengaluru, Karnataka",
+        "location": {"latitude": latitude, "longitude": longitude},
+        "businessStatus": "OPERATIONAL",
+    }
+
+
+def test_search_returns_google_places_with_coordinates_and_distance(monkeypatch):
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "test-key")
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        query = kwargs["json"]["textQuery"]
+        if "District Legal Services" in query:
+            place = _place(
+                "places/legal-aid", "District Legal Services Authority", 12.9716, 77.5946
+            )
+        elif "Labour Commissioner" in query:
+            place = _place("places/labour", "Labour Commissioner Office", 12.98, 77.5946)
+        elif "Consumer Disputes" in query:
+            place = _place("places/consumer", "Consumer Disputes Commission", 12.99, 77.5946)
+        elif "One Stop Centre" in query:
+            place = _place("places/women", "One Stop Centre Sakhi", 12.96, 77.5946)
+        else:
+            place = _place("places/police", "Police Station", 12.97, 77.5946)
+        return FakeResponse({"places": [place]})
+
+    monkeypatch.setattr(legal_aid_service.requests, "post", fake_post)
 
     result = legal_aid_service.search_legal_aid("12.9716,77.5946")
 
     assert result["center"] == {"lat": 12.9716, "lon": 77.5946}
-    assert len(result["results"]) == 1
-    place = result["results"][0]
-    assert place["type"] == "legal_aid"
-    assert place["lat"] == 12.9716
-    assert place["lon"] == 77.5946
-    assert place["distance_km"] == 0
-    assert place["addr"] == "Bengaluru"
-    assert place["phone"] == "+91 80 2222 3333"
+    assert result["source"] == "Google Places"
+    assert len(result["results"]) == 5
+    assert {item["type"] for item in result["results"]} == set(legal_aid_service.CATEGORY_QUERIES)
+    closest = next(item for item in result["results"] if item["type"] == "legal_aid")
+    assert closest["distance_km"] == 0
+    assert closest["addr"] == "Court Road, Bengaluru, Karnataka"
+    assert closest["phone"] == ""
+    assert closest["hours"] == "Hours not listed"
+    assert len(calls) == len(legal_aid_service.CATEGORY_QUERIES)
+    assert all(call[1]["headers"]["X-Goog-Api-Key"] == "test-key" for call in calls)
 
 
 def test_search_geocodes_city_with_india_country_filter(monkeypatch):
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "test-key")
     calls = []
 
     def fake_get(url, **kwargs):
@@ -70,7 +79,7 @@ def test_search_geocodes_city_with_india_country_filter(monkeypatch):
     monkeypatch.setattr(
         legal_aid_service.requests,
         "post",
-        lambda *args, **kwargs: FakeResponse({"elements": []}),
+        lambda *args, **kwargs: FakeResponse({"places": []}),
     )
 
     result = legal_aid_service.search_legal_aid("Bengaluru")
@@ -80,35 +89,27 @@ def test_search_geocodes_city_with_india_country_filter(monkeypatch):
     assert result["results"] == []
 
 
-def test_search_classifies_all_finder_categories(monkeypatch):
-    names = [
-        ("District Legal Services Authority", "legal_aid"),
-        ("Labour Commissioner Office", "labour"),
-        ("District Consumer Disputes Redressal Commission", "consumer"),
-        ("One Stop Centre Sakhi", "women"),
-        ("City Police Station", "police"),
-    ]
-    elements = [
-        {
-            "type": "node",
-            "id": index,
-            "lat": 12.9716,
-            "lon": 77.5946,
-            "tags": {"name": name},
-        }
-        for index, (name, _category) in enumerate(names, start=1)
-    ]
+def test_missing_google_places_key_reports_configuration_error(monkeypatch):
+    monkeypatch.delenv("GOOGLE_MAPS_API_KEY", raising=False)
+
+    with pytest.raises(legal_aid_service.PlacesLookupError, match="GOOGLE_MAPS_API_KEY"):
+        legal_aid_service.search_legal_aid("12.9716,77.5946")
+
+
+def test_google_places_key_rejection_is_explained(monkeypatch):
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "invalid-test-key")
     monkeypatch.setattr(
         legal_aid_service.requests,
         "post",
-        lambda *args, **kwargs: FakeResponse({"elements": elements}),
+        lambda *args, **kwargs: FakeResponse({}, status_code=403),
     )
 
-    result = legal_aid_service.search_legal_aid("12.9716,77.5946")
+    with pytest.raises(legal_aid_service.PlacesLookupError, match="billing"):
+        legal_aid_service.search_legal_aid("12.9716,77.5946")
 
-    assert {item["type"] for item in result["results"]} == {category for _name, category in names}
 
+def test_invalid_coordinates_are_rejected(monkeypatch):
+    monkeypatch.setenv("GOOGLE_MAPS_API_KEY", "test-key")
 
-def test_invalid_coordinates_are_rejected():
     with pytest.raises(legal_aid_service.LocationNotFoundError):
         legal_aid_service.search_legal_aid("91, 181")

@@ -75,6 +75,9 @@ fly secrets set ALLOWED_ORIGINS=https://nyayamithra.netlify.app
 fly deploy
 ```
 
+For Render deployment, set `GOOGLE_MAPS_API_KEY` in the service's Environment settings.
+Enable Places API (New), keep the key server-side, and restrict it to the Places API.
+
 After deploy, update frontend backend URL once:
 
 `https://nyayamithra.netlify.app/?api=https://<your-fly-app>.fly.dev`
@@ -131,10 +134,11 @@ The test suite covers document generation (all 13 templates + fallback) and the 
 
 | Key | Purpose | Get it |
 |-----|---------|--------|
+| `GOOGLE_MAPS_API_KEY` | Google Places nearby legal services (billing required) | https://console.cloud.google.com/google/maps-apis/credentials |
 | `HF_API_TOKEN` | LLM inference (Hugging Face) | https://huggingface.co/settings/tokens |
 | `OPENAI_API_KEY` | Optional OpenAI fallback | https://platform.openai.com |
 
-> **Without keys:** The app works in fallback mode — RAG keyword search + rule-based answers + demo map data. All 4 pages are fully functional.
+> **Without Google Maps key:** Legal-aid location search reports that it is not configured. Other app features continue to work in fallback mode.
 
 ---
 
@@ -262,10 +266,12 @@ Modes:
 
 ## 🗺 Legal Aid Finder
 
-- Searches mapped legal-aid, labour, consumer, and women's support locations via OpenStreetMap
+- Uses Google Places Text Search for nearby legal aid, labour, consumer, women's support, and police locations
 - Geocodes Indian cities and PIN codes, or accepts device coordinates
-- Displays mapped addresses and calculates straight-line distance from the searched location
-- Lists only actual mapped places; results may be incomplete where OpenStreetMap coverage is limited
+- Displays provider addresses and calculates straight-line distance from the searched location
+- Requires a Google Places API key with billing enabled; restrict the key to Places API and configure it only on the backend
+- Each search makes one Places Text Search request per category, so configure Google Cloud budget and quota limits
+- Requests only names, addresses, coordinates, and current business status; use the Google Maps directions link for phone numbers and hours
 - Filter by type: Legal Aid / Labour / Consumer / Women / Police
 - Emergency helplines always shown (no API needed)
 

@@ -138,7 +138,7 @@ def test_legal_aid_search_returns_and_filters_mapped_locations(client, monkeypat
             "location": location,
             "center": {"lat": 12.9, "lon": 77.6},
             "radius_km": 50,
-            "source": "OpenStreetMap",
+            "source": "Google Places",
             "results": [
                 {"type": "women", "name": "One Stop Centre"},
                 {"type": "consumer", "name": "Consumer Commission"},

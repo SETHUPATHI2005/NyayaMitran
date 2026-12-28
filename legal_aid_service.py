@@ -1,43 +1,28 @@
-"""Nearby legal-service search using OpenStreetMap geocoding and map data."""
+"""Nearby legal-service search using Google Places."""
 
 import math
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Tuple
 
 import requests
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+GOOGLE_PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
 USER_AGENT = "NyayaMithra/1.0 (https://nyayamithra-web.vercel.app)"
 SEARCH_RADIUS_METERS = 50_000
-
-PLACE_PATTERN = (
-    "district legal services|taluka legal services|legal aid|legal services authority|nalsa|"
-    "labour commissioner|labor commissioner|labour department|labor department|"
-    "consumer disputes redressal|consumer court|consumer commission|consumer forum|"
-    "one stop centre|one stop center|sakhi|women help desk|mahila help desk|"
-    "women police station|police station|police headquarters"
+MAX_RESULTS_PER_CATEGORY = 10
+FIELD_MASK = (
+    "places.id,places.displayName,places.formattedAddress,places.location,places.businessStatus"
 )
 
-CATEGORY_PATTERNS = {
-    "legal_aid": re.compile(
-        r"district legal services|taluka legal services|legal aid|legal services authority|nalsa",
-        re.IGNORECASE,
-    ),
-    "labour": re.compile(
-        r"labour commissioner|labor commissioner|labour department|labor department",
-        re.IGNORECASE,
-    ),
-    "consumer": re.compile(
-        r"consumer disputes redressal|consumer court|consumer commission|consumer forum",
-        re.IGNORECASE,
-    ),
-    "women": re.compile(
-        r"one stop centre|one stop center|sakhi|women help desk|mahila help desk|"
-        r"women police station",
-        re.IGNORECASE,
-    ),
-    "police": re.compile(r"police station|police headquarters", re.IGNORECASE),
+CATEGORY_QUERIES = {
+    "legal_aid": "District Legal Services Authority legal aid centre",
+    "labour": "government Labour Commissioner office Labour Department",
+    "consumer": "District Consumer Disputes Redressal Commission consumer court",
+    "women": "government One Stop Centre Sakhi women helpdesk",
+    "police": "police station",
 }
 
 
@@ -46,7 +31,7 @@ class LocationNotFoundError(ValueError):
 
 
 class PlacesLookupError(RuntimeError):
-    """Raised when OpenStreetMap services are unavailable or return invalid data."""
+    """Raised when a location or place provider is unavailable."""
 
 
 def _coordinates(location: str) -> Tuple[float, float]:
@@ -89,105 +74,114 @@ def _distance_km(origin: Tuple[float, float], point: Tuple[float, float]) -> flo
     return 6371.0088 * 2 * math.atan2(math.sqrt(haversine), math.sqrt(1 - haversine))
 
 
-def _element_coordinates(element: Dict[str, Any]) -> Tuple[float, float] | None:
-    if "lat" in element and "lon" in element:
-        return float(element["lat"]), float(element["lon"])
-    center = element.get("center")
-    if isinstance(center, dict) and "lat" in center and "lon" in center:
-        return float(center["lat"]), float(center["lon"])
-    return None
-
-
-def _address(tags: Dict[str, str]) -> str:
-    full_address = tags.get("addr:full")
-    if full_address:
-        return full_address
-    parts = [
-        tags.get("addr:housenumber"),
-        tags.get("addr:street"),
-        tags.get("addr:suburb") or tags.get("addr:neighbourhood"),
-        tags.get("addr:city") or tags.get("addr:district"),
-        tags.get("addr:state"),
-        tags.get("addr:postcode"),
-    ]
-    address = ", ".join(part for part in parts if part)
-    return address or "Address not listed on OpenStreetMap"
-
-
-def _classify(name: str) -> str | None:
-    for category, pattern in CATEGORY_PATTERNS.items():
-        if pattern.search(name):
-            return category
-    return None
-
-
-def search_legal_aid(location: str) -> Dict[str, Any]:
-    """Find mapped legal-service locations within 50 km of the searched location."""
-    latitude, longitude = _coordinates(location)
-    query = (
-        "[out:json][timeout:25];"
-        "("
-        f"nwr(around:{SEARCH_RADIUS_METERS},{latitude},{longitude})"
-        f'["name"~"{PLACE_PATTERN}",i];'
-        ");out center tags;"
+def _search_category(
+    category: str, query: str, location: str, center: Tuple[float, float], api_key: str
+) -> List[Dict[str, Any]]:
+    location_query = (
+        "in India"
+        if re.fullmatch(r"\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*", location)
+        else f"near {location}, India"
     )
-
     try:
         response = requests.post(
-            OVERPASS_URL,
-            data={"data": query},
+            GOOGLE_PLACES_URL,
             headers={
-                "User-Agent": USER_AGENT,
-                "Referer": "https://nyayamithra-web.vercel.app/aid.html",
-                "Accept": "*/*",
+                "X-Goog-Api-Key": api_key,
+                "X-Goog-FieldMask": FIELD_MASK,
             },
-            timeout=35,
+            json={
+                "textQuery": f"{query} {location_query}",
+                "languageCode": "en",
+                "regionCode": "IN",
+                "rankPreference": "DISTANCE",
+                "maxResultCount": MAX_RESULTS_PER_CATEGORY,
+                "locationBias": {
+                    "circle": {
+                        "center": {"latitude": center[0], "longitude": center[1]},
+                        "radius": SEARCH_RADIUS_METERS,
+                    }
+                },
+            },
+            timeout=20,
         )
         response.raise_for_status()
-        elements = response.json().get("elements", [])
+        places = response.json().get("places", [])
+    except requests.HTTPError as exc:
+        status_code = exc.response.status_code if exc.response is not None else 0
+        if status_code in (401, 403):
+            message = "Google Places rejected the API key. Check Places API enablement, billing, and key restrictions."
+        elif status_code == 429:
+            message = "Google Places quota exceeded. Check the project's API quota and billing."
+        else:
+            message = "Google Places search is temporarily unavailable."
+        raise PlacesLookupError(message) from exc
     except (requests.RequestException, ValueError, AttributeError) as exc:
-        raise PlacesLookupError("Nearby place search is temporarily unavailable.") from exc
+        raise PlacesLookupError("Google Places search is temporarily unavailable.") from exc
 
-    results: List[Dict[str, Any]] = []
-    seen = set()
-    for element in elements:
-        tags = element.get("tags") or {}
-        name = str(tags.get("name", "")).strip()
-        category = _classify(name)
-        point = _element_coordinates(element)
-        element_id = (element.get("type"), element.get("id"))
-        if not name or not category or not point or element_id in seen:
+    results = []
+    for place in places:
+        business_status = place.get("businessStatus")
+        if business_status == "CLOSED_PERMANENTLY":
             continue
-
-        distance = _distance_km((latitude, longitude), point)
+        point = place.get("location") or {}
+        name = (place.get("displayName") or {}).get("text")
+        if not name or "latitude" not in point or "longitude" not in point:
+            continue
+        coordinates = (float(point["latitude"]), float(point["longitude"]))
+        distance = _distance_km(center, coordinates)
         if distance > SEARCH_RADIUS_METERS / 1000:
             continue
-        seen.add(element_id)
-        phone = tags.get("contact:phone") or tags.get("phone") or ""
-        phone = re.sub(r"[^\d+().\-\s]", "", str(phone)).strip()
+        place_id = place.get("id", "")
         results.append(
             {
                 "type": category,
                 "name": name,
-                "addr": _address(tags),
-                "hours": tags.get("opening_hours", "Hours not listed"),
-                "extra": "Free legal services; contact the centre to confirm eligibility"
-                if category == "legal_aid"
-                else "",
-                "phone": phone,
-                "lat": point[0],
-                "lon": point[1],
+                "addr": place.get("formattedAddress", "Address not provided by Google Places"),
+                "hours": "Hours not listed",
+                "extra": "Temporarily closed" if business_status == "CLOSED_TEMPORARILY" else "",
+                "phone": "",
+                "lat": coordinates[0],
+                "lon": coordinates[1],
                 "distance_km": round(distance, 2),
                 "dist": f"{distance:.1f} km",
-                "source": "OpenStreetMap",
+                "source": "Google Places",
+                "place_id": place_id,
             }
         )
+    return results
 
-    results.sort(key=lambda result: result["distance_km"])
+
+def search_legal_aid(location: str) -> Dict[str, Any]:
+    """Find Google Places legal-service listings within 50 km of the searched location."""
+    api_key = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+    if not api_key:
+        raise PlacesLookupError(
+            "Google Places is not configured. Set GOOGLE_MAPS_API_KEY on the backend."
+        )
+
+    center = _coordinates(location)
+    futures = []
+    with ThreadPoolExecutor(max_workers=len(CATEGORY_QUERIES)) as executor:
+        for category, query in CATEGORY_QUERIES.items():
+            futures.append(
+                executor.submit(_search_category, category, query, location, center, api_key)
+            )
+        results = [place for future in futures for place in future.result()]
+
+    unique_results = {}
+    for place in results:
+        key = place["place_id"] or (
+            place["type"],
+            place["name"].casefold(),
+            place["lat"],
+            place["lon"],
+        )
+        unique_results.setdefault(key, place)
+    sorted_results = sorted(unique_results.values(), key=lambda result: result["distance_km"])
     return {
         "location": location,
-        "center": {"lat": latitude, "lon": longitude},
+        "center": {"lat": center[0], "lon": center[1]},
         "radius_km": SEARCH_RADIUS_METERS // 1000,
-        "source": "OpenStreetMap",
-        "results": results,
+        "source": "Google Places",
+        "results": sorted_results,
     }

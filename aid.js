@@ -92,7 +92,6 @@ const mapPlaceholder = document.getElementById('mapPlaceholder');
 const mapContainer = document.getElementById('mapContainer');
 let map = null;
 let markersLayer = null;
-let mapDataByName = new Map();
 const geocodeCache = new Map();
 
 function initMap() {
@@ -174,7 +173,6 @@ async function updateMap(list, locationLabel) {
   const { locationPoint, items } = await enrichForMap(list, locationLabel);
   showMap();
   markersLayer.clearLayers();
-  mapDataByName = new Map();
 
   const bounds = [];
 
@@ -195,7 +193,6 @@ async function updateMap(list, locationLabel) {
     if (!item._coord) return;
     const m = L.marker([item._coord.lat, item._coord.lon], { icon: markerIcon(item.type) }).addTo(markersLayer);
     m.bindPopup(`<strong>${esc(item.name)}</strong><br>${esc(item.addr)}<br>${esc(item.hours || '')}`);
-    mapDataByName.set(item.name, m);
     bounds.push([item._coord.lat, item._coord.lon]);
   });
 
@@ -262,13 +259,13 @@ async function doSearch() {
     return;
   }
   activeLocation = loc;
-  if (status) status.textContent = 'Searching OpenStreetMap for mapped services within 50 km…';
+  if (status) status.textContent = 'Searching Google Places for services within 50 km…';
   try {
     const res = await fetchApi(`/api/legal-aid/search?location=${encodeURIComponent(loc)}&type=all`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'The nearby search is unavailable.');
     if (
-      data.source !== 'OpenStreetMap' ||
+      data.source !== 'Google Places' ||
       !Number.isFinite(Number(data.radius_km)) ||
       !Array.isArray(data.results)
     ) {
@@ -277,7 +274,7 @@ async function doSearch() {
     allResults = normalizeResults(data.results);
     if (status) {
       status.textContent = allResults.length
-        ? `Showing mapped results within ${data.radius_km} km. Addresses and distances come from OpenStreetMap.`
+        ? `Showing Google Places results within ${data.radius_km} km. Distances are straight-line; check Maps for phone and hours.`
         : 'No matching services are mapped within 50 km. Try a nearby city or PIN code.';
     }
   } catch (error) {
@@ -335,10 +332,17 @@ function openDirections(target) {
     query = target.closest('.aid-card')?.querySelector('h3')?.textContent || '';
   }
   if (!query) return;
-  const marker = mapDataByName.get(query);
-  if (marker && map) {
-    map.flyTo(marker.getLatLng(), 14, { duration: 0.7 });
-    marker.openPopup();
+  const place = allResults.find((result) => result.name === query);
+  if (place && Number.isFinite(Number(place.lat)) && Number.isFinite(Number(place.lon))) {
+    const destination = encodeURIComponent(`${place.lat},${place.lon}`);
+    const placeId = place.place_id
+      ? `&destination_place_id=${encodeURIComponent(place.place_id)}`
+      : '';
+    window.open(
+      `https://www.google.com/maps/dir/?api=1&destination=${destination}${placeId}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
     return;
   }
   window.open(`https://www.google.com/maps/search/${encodeURIComponent(query)}`, '_blank');
