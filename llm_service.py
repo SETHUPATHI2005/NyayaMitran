@@ -189,6 +189,7 @@ class LLMService:
         self.use_openai = bool(OPENAI_API_KEY)
         self.argos_translate = None
         self._init_offline_translation()
+        logger.info("Translation: mode=%s", TRANSLATION_MODE)
         if self.use_hf:
             logger.info("LLM: Using Hugging Face API - %s", HF_MODEL_ID)
         elif self.use_openai:
@@ -465,7 +466,7 @@ USER QUESTION: {question} [/INST]"""
                 "https://translate.googleapis.com/translate_a/single",
                 params={
                     "client": "gtx",
-                    "sl": "auto",
+                    "sl": "en",
                     "tl": lang_code,
                     "dt": "t",
                     "q": text,
@@ -474,9 +475,11 @@ USER QUESTION: {question} [/INST]"""
             )
             resp.raise_for_status()
             data = resp.json()
+            if not isinstance(data, list) or not data or not isinstance(data[0], list):
+                raise ValueError("Unexpected translation response format")
             translated = "".join(part[0] for part in data[0] if part and part[0])
-        except Exception:
-            logger.warning("Fallback translation failed (%s)", response_language)
+        except (requests.RequestException, ValueError, TypeError, IndexError, KeyError) as exc:
+            logger.warning("Fallback translation failed (%s): %s", response_language, exc)
             return text
         else:
             return translated or text

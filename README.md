@@ -209,6 +209,7 @@ After files are generated, restart backend and it will auto-load these JSON file
 - **22 Indian languages** supported for voice input (Web Speech API)
 - **Response translation** via Google Translate (free tier)
 - For production: switch to **Azure Translator** or **DeepL** for accuracy
+- On Render, set `TRANSLATION_MODE=hybrid` so missing offline language packs fall back to online translation.
 
 ### Offline Language Mode
 
