@@ -267,6 +267,13 @@ async function doSearch() {
     const res = await fetchApi(`/api/legal-aid/search?location=${encodeURIComponent(loc)}&type=all`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'The nearby search is unavailable.');
+    if (
+      data.source !== 'OpenStreetMap' ||
+      !Number.isFinite(Number(data.radius_km)) ||
+      !Array.isArray(data.results)
+    ) {
+      throw new Error('The location search service is updating. Please try again shortly.');
+    }
     allResults = normalizeResults(data.results);
     if (status) {
       status.textContent = allResults.length
