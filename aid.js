@@ -40,15 +40,6 @@ async function fetchApi(path, init) {
 
 document.querySelector('.nav')?.classList.add('solid');
 
-const DEMO = [
-  { type:'legal_aid', name:'District Legal Services Authority', addr:'Court Complex, Civil Lines', hours:'Mon–Sat, 10am–5pm', extra:'Free Services', phone:'15100', dist:'2.1 km' },
-  { type:'women',     name:'One Stop Centre (Sakhi)',           addr:'Government Hospital Premises', hours:'24 × 7', extra:'Free · Confidential', phone:'181', dist:'1.2 km' },
-  { type:'labour',    name:'Office of Labour Commissioner',     addr:'Industrial Area, Sector 4', hours:'Mon–Fri, 9:30am–5:30pm', extra:'Labour Disputes · Wage Claims', phone:'14567', dist:'3.4 km' },
-  { type:'consumer',  name:'District Consumer Disputes Redressal Commission', addr:'Near Civil Court, Main Road', hours:'Mon–Sat, 10am–4pm', extra:'₹200 filing fee', phone:'1800114000', dist:'4.8 km' },
-  { type:'police',    name:'District Police Headquarters',      addr:'Police Lines, Main Road', hours:'24 × 7', extra:'Emergency Response', phone:'100', dist:'5.0 km' },
-  { type:'legal_aid', name:'Taluka Legal Services Committee',   addr:'Taluka Court Complex', hours:'Mon–Sat, 10am–4pm', extra:'Free Services', phone:'15100', dist:'6.3 km' }
-];
-
 const TYPE_META = {
   legal_aid: {
     label: 'Legal Aid',
@@ -93,8 +84,8 @@ function normalizeResults(list) {
 }
 
 let currentFilter = 'all';
-let allResults = [...DEMO];
-let activeResults = [...DEMO];
+let allResults = [];
+let activeResults = [];
 let activeLocation = '';
 
 const mapPlaceholder = document.getElementById('mapPlaceholder');
@@ -167,13 +158,12 @@ async function geocodeQuery(query) {
 
 async function enrichForMap(list, locationLabel) {
   const locPoint = parseLatLng(locationLabel) || await geocodeQuery(locationLabel || 'India');
-  const enriched = await Promise.all(
-    list.map(async (item) => {
-      const q = `${item.name}, ${item.addr}, ${locationLabel || 'India'}`;
-      const coord = await geocodeQuery(q);
-      return { ...item, _coord: coord };
-    })
-  );
+  const enriched = list.map((item) => ({
+    ...item,
+    _coord: Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon))
+      ? { lat: Number(item.lat), lon: Number(item.lon) }
+      : null
+  }));
   return { locationPoint: locPoint, items: enriched };
 }
 
@@ -223,8 +213,10 @@ async function updateMap(list, locationLabel) {
 function applyFiltersAndSort() {
   let list = allResults.filter((r) => currentFilter === 'all' || r.type === currentFilter);
   const sortValue = document.getElementById('sortSelect')?.value || 'distance';
-  if (sortValue !== 'distance') {
+  if (sortValue === 'name') {
     list = [...list].sort((a, b) => (a.name > b.name ? 1 : -1));
+  } else {
+    list = [...list].sort((a, b) => (a.distance_km ?? Infinity) - (b.distance_km ?? Infinity));
   }
   activeResults = list;
   renderCards(activeResults);
@@ -264,15 +256,30 @@ document.getElementById('sortSelect')?.addEventListener('change', e => {
 
 async function doSearch() {
   const loc = document.getElementById('locationInput')?.value.trim();
-  if (!loc) return;
+  const status = document.getElementById('searchStatus');
+  if (!loc) {
+    if (status) status.textContent = 'Enter a city, district, PIN code, or use your current location.';
+    return;
+  }
   activeLocation = loc;
+  if (status) status.textContent = 'Searching OpenStreetMap for mapped services within 50 km…';
   try {
-    const res = await fetchApi(`/api/legal-aid/search?location=${encodeURIComponent(loc)}&type=${currentFilter}`);
-    if (!res.ok) throw new Error();
+    const res = await fetchApi(`/api/legal-aid/search?location=${encodeURIComponent(loc)}&type=all`);
     const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'The nearby search is unavailable.');
     allResults = normalizeResults(data.results);
-  } catch {
-    allResults = normalizeResults(DEMO);
+    if (status) {
+      status.textContent = allResults.length
+        ? `Showing mapped results within ${data.radius_km} km. Addresses and distances come from OpenStreetMap.`
+        : 'No matching services are mapped within 50 km. Try a nearby city or PIN code.';
+    }
+  } catch (error) {
+    allResults = [];
+    if (status) {
+      status.textContent = error instanceof Error
+        ? error.message
+        : 'Nearby search is temporarily unavailable. Please try again.';
+    }
   }
   applyFiltersAndSort();
 }
@@ -298,11 +305,11 @@ function renderCards(list) {
       <div class="aid-meta">
         <span>📍 ${esc(r.addr)}</span>
         <span>⏰ ${esc(r.hours)}</span>
-        ${r.extra ? `<span>${r.extra.includes('Free') || r.extra.includes('free') ? '✅' : 'ℹ️'} ${esc(r.extra)}</span>` : ''}
+        ${r.extra ? `<span>ℹ️ ${esc(r.extra)}</span>` : ''}
       </div>
       <div class="aid-card-actions">
-        <a href="tel:${r.phone}" class="aid-btn call">📞 ${esc(r.phone)}</a>
-        <button class="aid-btn directions" onclick="openDirections('${esc(r.name).replace(/'/g,"\\'")}')">🗺 Directions</button>
+        ${r.phone ? `<a href="tel:${esc(r.phone)}" class="aid-btn call">📞 ${esc(r.phone)}</a>` : ''}
+        <button class="aid-btn directions" data-place-name="${esc(r.name)}">🗺 Directions</button>
         <button class="aid-btn chat-ref" onclick="window.location='chat.html'">💬 Ask AI First</button>
       </div>
     </div>`).join('');
@@ -333,11 +340,17 @@ function openDirections(target) {
 window.openDirections = openDirections;
 
 function esc(s) {
-  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-// Initial render
-allResults = normalizeResults(DEMO);
-activeResults = [...allResults];
-renderCards(activeResults);
-updateMap(activeResults, 'India');
+document.getElementById('aidResults')?.addEventListener('click', (event) => {
+  const button = event.target.closest('.directions[data-place-name]');
+  if (button) openDirections(button.dataset.placeName);
+});
+
+renderCards([]);

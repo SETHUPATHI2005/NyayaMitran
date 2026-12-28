@@ -33,7 +33,7 @@
       <div class="aid-panel-header">
         <div class="section-label">Legal Aid Finder</div>
         <h1>Find Help Near You</h1>
-        <p>Locate free legal aid centres, lawyers, Labour offices, consumer courts, and more.</p>
+        <p>Find mapped legal aid centres, Labour offices, consumer commissions, and women’s support centres near you.</p>
       </div>
 
       <!-- Search -->
@@ -51,6 +51,7 @@
           <button class="filter-btn" data-type="police">Police Station</button>
         </div>
         <button class="btn-primary full-width" id="searchAidBtn">Search →</button>
+        <p id="searchStatus" class="search-status" aria-live="polite">Search by city, district, PIN code, or use your current location.</p>
       </div>
 
       <!-- Emergency Numbers -->
@@ -72,80 +73,10 @@
           <span id="resultsCount">Showing results near <strong>your location</strong></span>
           <select id="sortSelect" class="sort-select">
             <option value="distance">Nearest first</option>
-            <option value="rating">Highest rated</option>
+            <option value="name">Name A–Z</option>
           </select>
         </div>
-        <div id="aidResults" class="aid-results-list">
-          <!-- Default demo cards -->
-          <div class="aid-card" data-type="legal_aid">
-            <div class="aid-card-header">
-              <div class="aid-type-badge legal_aid">Legal Aid</div>
-              <div class="aid-distance">2.1 km</div>
-            </div>
-            <h3>District Legal Services Authority</h3>
-            <div class="aid-meta">
-              <span>📍 Court Complex, Civil Lines</span>
-              <span>⏰ Mon–Sat, 10am–5pm</span>
-              <span>✅ Free Services</span>
-            </div>
-            <div class="aid-card-actions">
-              <a href="tel:+91-XXXXXXXXXX" class="aid-btn call">📞 Call</a>
-              <button class="aid-btn directions" onclick="openDirections(this)">🗺 Directions</button>
-              <button class="aid-btn chat-ref" onclick="window.location='chat.html'">💬 Ask AI First</button>
-            </div>
-          </div>
-          <div class="aid-card" data-type="labour">
-            <div class="aid-card-header">
-              <div class="aid-type-badge labour">Labour Office</div>
-              <div class="aid-distance">3.4 km</div>
-            </div>
-            <h3>Office of Labour Commissioner</h3>
-            <div class="aid-meta">
-              <span>📍 Industrial Area, Sector 4</span>
-              <span>⏰ Mon–Fri, 9:30am–5:30pm</span>
-              <span>📞 Labour Disputes, Wage Claims</span>
-            </div>
-            <div class="aid-card-actions">
-              <a href="tel:14567" class="aid-btn call">📞 14567</a>
-              <button class="aid-btn directions" onclick="openDirections(this)">🗺 Directions</button>
-              <button class="aid-btn chat-ref" onclick="window.location='chat.html'">💬 Ask AI First</button>
-            </div>
-          </div>
-          <div class="aid-card" data-type="consumer">
-            <div class="aid-card-header">
-              <div class="aid-type-badge consumer">Consumer Court</div>
-              <div class="aid-distance">4.8 km</div>
-            </div>
-            <h3>District Consumer Disputes Redressal Commission</h3>
-            <div class="aid-meta">
-              <span>📍 Near Civil Court, Main Road</span>
-              <span>⏰ Mon–Sat, 10am–4pm</span>
-              <span>💰 ₹200 filing fee</span>
-            </div>
-            <div class="aid-card-actions">
-              <a href="tel:1800114000" class="aid-btn call">📞 1800-114-000</a>
-              <button class="aid-btn directions" onclick="openDirections(this)">🗺 Directions</button>
-              <button class="aid-btn chat-ref" onclick="window.location='chat.html'">💬 Ask AI First</button>
-            </div>
-          </div>
-          <div class="aid-card" data-type="women">
-            <div class="aid-card-header">
-              <div class="aid-type-badge women">Women Helpdesk</div>
-              <div class="aid-distance">1.2 km</div>
-            </div>
-            <h3>One Stop Centre (Sakhi)</h3>
-            <div class="aid-meta">
-              <span>📍 Government Hospital Premises</span>
-              <span>⏰ 24 × 7</span>
-              <span>✅ Free · Confidential</span>
-            </div>
-            <div class="aid-card-actions">
-              <a href="tel:181" class="aid-btn call">📞 181</a>
-              <button class="aid-btn directions" onclick="openDirections(this)">🗺 Directions</button>
-              <button class="aid-btn chat-ref" onclick="window.location='chat.html'">💬 Ask AI First</button>
-            </div>
-          </div>
-        </div>
+        <div id="aidResults" class="aid-results-list"></div>
       </div>
     </div>
 
@@ -155,10 +86,10 @@
         <div class="mp-icon">🗺️</div>
         <h3>Interactive Map</h3>
         <p>Enter your location and search to see legal aid centres on the map.</p>
-        <p class="mp-note">In production: integrates with Google Maps / OpenStreetMap API</p>
+        <p class="mp-note">Locations and coordinates are sourced from OpenStreetMap.</p>
       </div>
       <div id="mapContainer" class="map-container hidden">
-        <!-- Map renders here via Maps JS API -->
+        <!-- Map renders here via Leaflet and OpenStreetMap tiles. -->
       </div>
       <!-- Floating legend -->
       <div class="map-legend">

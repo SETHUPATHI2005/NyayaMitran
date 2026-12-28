@@ -132,7 +132,6 @@ The test suite covers document generation (all 13 templates + fallback) and the 
 | Key | Purpose | Get it |
 |-----|---------|--------|
 | `HF_API_TOKEN` | LLM inference (Hugging Face) | https://huggingface.co/settings/tokens |
-| `GOOGLE_MAPS_API_KEY` | Legal aid map search | Google Cloud Console |
 | `OPENAI_API_KEY` | Optional OpenAI fallback | https://platform.openai.com |
 
 > **Without keys:** The app works in fallback mode — RAG keyword search + rule-based answers + demo map data. All 4 pages are fully functional.
@@ -263,8 +262,10 @@ Modes:
 
 ## 🗺 Legal Aid Finder
 
-- Uses **Google Places API** for live nearby results
-- Falls back to curated **national database** of legal aid centres
+- Searches mapped legal-aid, labour, consumer, and women's support locations via OpenStreetMap
+- Geocodes Indian cities and PIN codes, or accepts device coordinates
+- Displays mapped addresses and calculates straight-line distance from the searched location
+- Lists only actual mapped places; results may be incomplete where OpenStreetMap coverage is limited
 - Filter by type: Legal Aid / Labour / Consumer / Women / Police
 - Emergency helplines always shown (no API needed)
 

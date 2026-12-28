@@ -130,6 +130,42 @@ def test_laws_coverage_endpoint(client):
     assert "topics" in data
 
 
+def test_legal_aid_search_returns_and_filters_mapped_locations(client, monkeypatch):
+    monkeypatch.setattr(
+        app_module,
+        "search_nearby_legal_aid",
+        lambda location: {
+            "location": location,
+            "center": {"lat": 12.9, "lon": 77.6},
+            "radius_km": 50,
+            "source": "OpenStreetMap",
+            "results": [
+                {"type": "women", "name": "One Stop Centre"},
+                {"type": "consumer", "name": "Consumer Commission"},
+            ],
+        },
+    )
+
+    response = client.get("/api/legal-aid/search?location=Bengaluru&type=women")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["center"] == {"lat": 12.9, "lon": 77.6}
+    assert [item["type"] for item in body["results"]] == ["women"]
+
+
+def test_legal_aid_search_reports_provider_outage(client, monkeypatch):
+    def fail_search(_location):
+        raise app_module.PlacesLookupError("Nearby place search is temporarily unavailable.")
+
+    monkeypatch.setattr(app_module, "search_nearby_legal_aid", fail_search)
+
+    response = client.get("/api/legal-aid/search?location=Bengaluru")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Nearby place search is temporarily unavailable."
+
+
 def test_legacy_password_upgrades_to_bcrypt(client, tmp_path):
     email = "legacy@example.com"
     salt = "oldsalt123"

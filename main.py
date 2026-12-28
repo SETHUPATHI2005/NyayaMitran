@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Literal, Optional
 import psycopg
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +20,11 @@ from passlib.context import CryptContext
 from pydantic import BaseModel, Field
 
 from document_service import generate_document, list_templates
+from legal_aid_service import (
+    LocationNotFoundError,
+    PlacesLookupError,
+)
+from legal_aid_service import search_legal_aid as search_nearby_legal_aid
 from llm_service import LLMService
 from rag_service import RAGService
 
@@ -132,55 +137,6 @@ class LoginRequest(BaseModel):
 
 
 USERS_FILE = Path("users.json")
-
-
-LEGAL_AID_RESULTS = [
-    {
-        "type": "legal_aid",
-        "name": "District Legal Services Authority",
-        "addr": "Court Complex, Civil Lines",
-        "hours": "Mon-Sat, 10am-5pm",
-        "extra": "Free services",
-        "phone": "15100",
-        "dist": "2.1 km",
-    },
-    {
-        "type": "women",
-        "name": "One Stop Centre (Sakhi)",
-        "addr": "Government Hospital Premises",
-        "hours": "24x7",
-        "extra": "Free and confidential support",
-        "phone": "181",
-        "dist": "1.2 km",
-    },
-    {
-        "type": "labour",
-        "name": "Office of Labour Commissioner",
-        "addr": "Industrial Area, Sector 4",
-        "hours": "Mon-Fri, 9:30am-5:30pm",
-        "extra": "Labour disputes and wage claims",
-        "phone": "14567",
-        "dist": "3.4 km",
-    },
-    {
-        "type": "consumer",
-        "name": "District Consumer Disputes Redressal Commission",
-        "addr": "Near Civil Court, Main Road",
-        "hours": "Mon-Sat, 10am-4pm",
-        "extra": "Consumer complaint filing support",
-        "phone": "1800114000",
-        "dist": "4.8 km",
-    },
-    {
-        "type": "police",
-        "name": "District Police Headquarters",
-        "addr": "Police Lines, Main Road",
-        "hours": "24x7",
-        "extra": "Emergency response",
-        "phone": "100",
-        "dist": "5.0 km",
-    },
-]
 
 
 def _database_url() -> str:
@@ -484,11 +440,17 @@ def search_legal_aid(
     location: str = Query(..., min_length=2),
     type: str = Query("all"),
 ) -> Dict[str, Any]:
-    if type == "all":
-        results = LEGAL_AID_RESULTS
-    else:
-        results = [item for item in LEGAL_AID_RESULTS if item["type"] == type]
-    return {"location": location, "results": results}
+    try:
+        data = search_nearby_legal_aid(location)
+    except LocationNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PlacesLookupError as exc:
+        logger.warning("Legal aid lookup failed: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    if type != "all":
+        data["results"] = [result for result in data["results"] if result["type"] == type]
+    return data
 
 
 app.mount("/", StaticFiles(directory=".", html=True), name="frontend")
