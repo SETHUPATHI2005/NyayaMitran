@@ -41,11 +41,11 @@ def has_installed_translation(from_code: str, to_code: str) -> bool:
         to_lang = next((lang for lang in langs if lang.code == to_code), None)
         if not from_lang or not to_lang:
             return False
-        from_lang.get_translation(to_lang)
+        translation = from_lang.get_translation(to_lang)
     except Exception:
         return False
     else:
-        return True
+        return translation is not None
 
 
 def main() -> None:
