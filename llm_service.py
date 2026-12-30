@@ -455,12 +455,10 @@ USER QUESTION: {question} [/INST]"""
             return text
         if TRANSLATION_MODE in {"offline", "hybrid"}:
             translated = self._translate_offline(text, from_code="en", to_code=lang_code)
-            if translated:
+            if translated and translated.strip() != text.strip():
                 return translated
             if TRANSLATION_MODE == "offline":
                 return text
-        if TRANSLATION_MODE == "offline":
-            return text
         try:
             resp = requests.get(
                 "https://translate.googleapis.com/translate_a/single",

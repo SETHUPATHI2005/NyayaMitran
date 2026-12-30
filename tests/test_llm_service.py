@@ -20,3 +20,21 @@ def test_hybrid_translation_uses_online_fallback_when_pack_is_missing(monkeypatc
     monkeypatch.setattr(llm_service.requests, "get", mock_get)
 
     assert service._translate_if_needed("Hello", "hi") == "नमस्ते"
+
+
+def test_hybrid_translation_uses_online_fallback_when_offline_result_is_unchanged(
+    monkeypatch,
+):
+    service = llm_service.LLMService()
+    monkeypatch.setattr(llm_service, "TRANSLATION_MODE", "hybrid")
+    monkeypatch.setattr(service, "_translate_offline", lambda *args, **kwargs: "Hello")
+    monkeypatch.setattr(
+        llm_service.requests,
+        "get",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: [[["नमस्ते", "Hello", None, None]]],
+        ),
+    )
+
+    assert service._translate_if_needed("Hello", "hi") == "नमस्ते"
