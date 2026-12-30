@@ -221,19 +221,11 @@ class LLMService:
         logger.info("LLM: Requested language code=%s label=%s", code, label)
 
         if self.use_hf:
-            answer, laws, confidence = self._hf_generate(
-                question, context, history, user_location, "English"
-            )
+            return self._hf_generate(question, context, history, user_location, label)
         elif self.use_openai:
-            answer, laws, confidence = self._openai_generate(
-                question, context, history, user_location, "English"
-            )
-        else:
-            answer, laws, confidence = self._fallback_generate(question, context)
+            return self._openai_generate(question, context, history, user_location, label)
 
-        # Translate once at the end so all paths behave the same way.
-        translated = self._translate_if_needed(answer, code)
-        return translated, laws, confidence
+        return self._fallback_in_language(question, context, code)
 
     def resolve_language(self, response_language: str) -> Tuple[str, str]:
         """Return a tuple (iso_code, human_label) for a frontend language value.
@@ -294,7 +286,7 @@ class LLMService:
             confidence = 0.82 if laws else 0.65
         except Exception:
             logger.exception("HF API error")
-            return self._fallback_generate(question, context)
+            return self._fallback_in_language(question, context, response_language)
         else:
             return answer, laws, confidence
 
@@ -315,7 +307,7 @@ class LLMService:
 
             user_msg = (
                 f"LEGAL CONTEXT:\n{context_text}\n\n"
-                f"RESPONSE LANGUAGE: English\n\n"
+                f"RESPONSE LANGUAGE: {response_language}\n\n"
                 f"QUESTION: {question}"
             )
             if user_location:
@@ -332,9 +324,15 @@ class LLMService:
             laws = self._extract_laws(answer)
         except Exception:
             logger.exception("OpenAI API error")
-            return self._fallback_generate(question, context)
+            return self._fallback_in_language(question, context, response_language)
         else:
             return answer, laws, 0.88
+
+    def _fallback_in_language(
+        self, question: str, context: List[Dict], response_language: str
+    ) -> Tuple[str, List[str], float]:
+        answer, laws, confidence = self._fallback_generate(question, context)
+        return self._translate_if_needed(answer, response_language), laws, confidence
 
     def _fallback_generate(
         self, question: str, context: List[Dict], response_language: str = "English"
@@ -382,7 +380,7 @@ LEGAL CONTEXT:
 {context_text}
 {loc_note}
 
-RESPONSE LANGUAGE: English
+RESPONSE LANGUAGE: {response_language}
 
 CONVERSATION HISTORY:
 {history}
@@ -477,7 +475,13 @@ USER QUESTION: {question} [/INST]"""
                 raise ValueError("Unexpected translation response format")
             translated = "".join(part[0] for part in data[0] if part and part[0])
         except (requests.RequestException, ValueError, TypeError, IndexError, KeyError) as exc:
-            logger.warning("Fallback translation failed (%s): %s", response_language, exc)
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            logger.warning(
+                "Fallback translation failed (%s); error=%s status=%s",
+                response_language,
+                type(exc).__name__,
+                status_code,
+            )
             return text
         else:
             return translated or text

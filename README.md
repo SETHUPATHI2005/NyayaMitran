@@ -207,13 +207,13 @@ After files are generated, restart backend and it will auto-load these JSON file
 
 - Language **detection** is automatic (googletrans)
 - **22 Indian languages** supported for voice input (Web Speech API)
-- **Response translation** via Google Translate (free tier)
-- For production: switch to **Azure Translator** or **DeepL** for accuracy
-- Render builds install offline packs for Hindi, Bengali, and Urdu. Set `TRANSLATION_MODE=hybrid` so other languages fall back to online translation when no local pack is available.
+- When an LLM provider is configured, chat answers are generated directly in the selected response language.
+- Rule-based fallback answers use Argos Translate first and, in hybrid/online mode, Google Translate as a fallback.
+- Render builds install offline packs for Hindi, Bengali, and Urdu. Set `TRANSLATION_MODE=hybrid` so unsupported or unavailable local translations can fall back online.
 
 ### Offline Language Mode
 
-NyayaMithra now supports offline-first translation for chat responses using Argos Translate.
+NyayaMithra uses the selected response language in its LLM prompt. Rule-based fallback responses can also be translated with Argos Translate.
 
 1. Install dependencies:
 
@@ -246,9 +246,9 @@ This automatically:
 - installs only missing local language packs
 - stores a marker in `data/offline_packs_marker.json` to skip repeated installs
 
-Modes:
+Modes (for rule-based fallback responses):
 - `offline`: only local Argos translation (no network translation fallback)
-- `hybrid` (default): local Argos first, then online fallback if local pack missing
+- `hybrid` (default): local Argos first, then online fallback if local translation is unavailable
 - `online`: use online translator only
 
 ---
