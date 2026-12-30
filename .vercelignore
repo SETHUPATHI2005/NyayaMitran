@@ -1,6 +1,7 @@
 .venv/
 venv/
 env/
+.kilo/
 .pytest_cache/
 .ruff_cache/
 __pycache__/
