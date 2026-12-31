@@ -76,35 +76,15 @@
           <h1 id="docTitle">Wrongful Termination Complaint</h1>
           <p id="docDesc" class="doc-desc">Under the Industrial Disputes Act, 1947 — Section 25F &amp; 25G</p>
         </div>        <div class="doc-lang-wrap">
-          <label>Output Language</label>
-          <select id="docLang" class="doc-lang-select">
+          <label for="docLang">Draft language</label>
+          <select id="docLang" class="doc-lang-select" disabled>
             <option value="en">English</option>
-            <option value="as">Assamese</option>
-            <option value="bn">Bengali</option>
-            <option value="brx">Bodo</option>
-            <option value="doi">Dogri</option>
-            <option value="gu">Gujarati</option>
-            <option value="hi">Hindi</option>
-            <option value="kn">Kannada</option>
-            <option value="ks">Kashmiri</option>
-            <option value="kok">Konkani</option>
-            <option value="mai">Maithili</option>
-            <option value="ml">Malayalam</option>
-            <option value="mni">Manipuri</option>
-            <option value="mr">Marathi</option>
-            <option value="ne">Nepali</option>
-            <option value="or">Odia</option>
-            <option value="pa">Punjabi</option>
-            <option value="sa">Sanskrit</option>
-            <option value="sat">Santali</option>
-            <option value="sd">Sindhi</option>
-            <option value="ta">Tamil</option>
-            <option value="te">Telugu</option>
-            <option value="ur">Urdu</option>
           </select>
+          <small>Other document languages are not available yet.</small>
         </div>      </div>
 
       <!-- Dynamic form -->
+        <p class="document-disclaimer">Drafts are for review only. Confirm the current law, facts, and local filing requirements with a qualified advocate before filing.</p>
       <div class="doc-form-wrap" id="docFormWrap">
         <form id="docForm" class="doc-form">
           <!-- Fields rendered by JS based on template -->
@@ -116,6 +96,7 @@
             <span id="generateSpinner" class="spinner hidden"></span>
           </button>
         </div>
+        <p id="docStatus" class="doc-status" role="status" aria-live="polite"></p>
       </div>
     </main>
 

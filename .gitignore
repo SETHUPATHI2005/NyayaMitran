@@ -17,4 +17,6 @@ env/
 # Secrets / local data
 .env
 users.json
+auth_sessions.json
+conversations.json
 .vercel

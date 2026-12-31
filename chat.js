@@ -1,41 +1,5 @@
-const API_CONFIG_KEY = "nyayamithra_api_url";
-
-function apiBase() {
-  return String(window.NYAYAMITHRA_API || "").replace(/\/+$/, "");
-}
-
-function localFallbackApi() {
-  const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname) || window.location.protocol === "file:";
-  return isLocal ? "http://127.0.0.1:8000" : "";
-}
-
-function fallbackApi() {
-  return String(window.NYAYAMITHRA_DEFAULT_API || localFallbackApi() || "").replace(/\/+$/, "");
-}
-
-function persistApiBase(url) {
-  if (typeof window.setNyayaMithraApi === "function") {
-    window.setNyayaMithraApi(url);
-    return;
-  }
-  if (!url) {
-    localStorage.removeItem(API_CONFIG_KEY);
-  } else {
-    localStorage.setItem(API_CONFIG_KEY, url);
-  }
-  window.NYAYAMITHRA_API = url;
-}
-
 async function fetchApi(path, init) {
-  const primary = apiBase();
-  try {
-    return await fetch(`${primary}${path}`, init);
-  } catch (err) {
-    const fallback = fallbackApi();
-    if (!fallback || fallback === primary) throw err;
-    persistApiBase(fallback);
-    return await fetch(`${fallback}${path}`, init);
-  }
+  return window.nyayaFetch(path, init);
 }
 let isWaiting = false;
 
@@ -52,22 +16,28 @@ const langSelect = document.getElementById("langSelect");
 const clearChat = document.getElementById("clearChat");
 const attachBtn = document.getElementById("attachBtn");
 const chatHistoryEl = document.getElementById("chatHistory");
+const historySyncStatus = document.getElementById("historySyncStatus");
+const attachmentStatus = document.getElementById("attachmentStatus");
 const inputDisclaimer = document.querySelector(".input-disclaimer");
 const micBtn = document.getElementById("micBtn");
 
 let currentAttachment = null;
 let sessions = [];
 let activeSessionId = null;
+let persistenceQueue = Promise.resolve();
+let isHistoryReady = false;
+let historyReadyPromise = Promise.resolve();
 
 const attachmentInput = document.createElement("input");
 attachmentInput.type = "file";
-attachmentInput.accept = ".txt,.md,.pdf,.doc,.docx,.jpg,.jpeg,.png";
+attachmentInput.accept = ".txt,.md,text/plain,text/markdown";
 attachmentInput.style.display = "none";
 document.body.appendChild(attachmentInput);
 
 const attachmentBar = document.createElement("div");
 attachmentBar.className = "attachment-bar hidden";
-if (inputDisclaimer) inputDisclaimer.insertAdjacentElement("afterend", attachmentBar);
+if (attachmentStatus) attachmentStatus.insertAdjacentElement("afterend", attachmentBar);
+else if (inputDisclaimer) inputDisclaimer.insertAdjacentElement("afterend", attachmentBar);
 
 document.querySelector(".nav")?.classList.add("solid");
 
@@ -78,6 +48,8 @@ document.getElementById("newChatBtn")?.addEventListener("click", () => {
   startNewSession();
   sidebar.classList.remove("open");
 });
+const newChatButton = document.getElementById("newChatBtn");
+if (newChatButton) newChatButton.disabled = true;
 
 clearChat?.addEventListener("click", () => {
   const session = getActiveSession();
@@ -109,17 +81,41 @@ attachBtn?.addEventListener("click", () => attachmentInput.click());
 attachmentInput.addEventListener("change", async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
+  const textFile = /\.(txt|md)$/i.test(file.name);
+  if (!textFile) {
+    if (attachmentStatus) attachmentStatus.textContent = "Only .txt and .md files can be attached.";
+    e.target.value = "";
+    return;
+  }
+  if (file.size > 64 * 1024) {
+    if (attachmentStatus) attachmentStatus.textContent = "Text attachments must be 64 KB or smaller.";
+    e.target.value = "";
+    return;
+  }
+  let text;
+  try {
+    text = await file.text();
+  } catch {
+    if (attachmentStatus) attachmentStatus.textContent = "Could not read that text file.";
+    e.target.value = "";
+    return;
+  }
+  if (!text.trim()) {
+    if (attachmentStatus) attachmentStatus.textContent = "That text file is empty.";
+    e.target.value = "";
+    return;
+  }
+  const excerpt = text.slice(0, 5_000);
   const info = {
     name: file.name,
-    type: file.type || "application/octet-stream",
+    type: file.type || "text/plain",
     size: file.size,
-    excerpt: "",
+    excerpt,
   };
-  if (file.type.startsWith("text/")) {
-    try {
-      const text = await file.text();
-      info.excerpt = text.slice(0, 1800);
-    } catch {}
+  if (attachmentStatus) {
+    attachmentStatus.textContent = text.length > excerpt.length
+      ? "Only the first 5,000 characters of this attachment will be included."
+      : "";
   }
   setAttachment(info);
   e.target.value = "";
@@ -148,14 +144,16 @@ if (tp) {
   };
   if (map[tp]) {
     setTimeout(() => {
-      userInput.value = map[tp];
-      sendBtn.disabled = false;
-      doSend();
+      void historyReadyPromise.then(() => {
+        userInput.value = map[tp];
+        sendBtn.disabled = false;
+        doSend();
+      });
     }, 700);
   }
 }
 
-initializeHistory();
+historyReadyPromise = initializeHistory();
 
 function readCurrentUser() {
   try {
@@ -181,7 +179,39 @@ function loadSessions() {
 }
 
 function saveSessions() {
-  localStorage.setItem(historyStorageKey(), JSON.stringify(sessions));
+  const session = getActiveSession();
+  if (sessionStorage.getItem("nyayamithra_access_token")) {
+    if (session) {
+      const snapshot = JSON.parse(JSON.stringify(session));
+      persistenceQueue = persistenceQueue.then(() => persistSession(snapshot));
+    }
+  } else {
+    localStorage.setItem(historyStorageKey(), JSON.stringify(sessions));
+  }
+}
+
+async function persistSession(session) {
+  try {
+    const response = await fetchApi(`/api/conversations/${encodeURIComponent(session.id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: session.title || "New conversation",
+        messages: session.messages,
+      }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || "Conversation could not be saved.");
+    }
+    if (historySyncStatus) historySyncStatus.textContent = "Saved to your account";
+  } catch (error) {
+    if (historySyncStatus) {
+      historySyncStatus.textContent = error instanceof Error
+        ? `History sync failed: ${error.message}`
+        : "History sync failed. Check your connection.";
+    }
+  }
 }
 
 function createSession(initialTitle = "New conversation") {
@@ -194,8 +224,41 @@ function createSession(initialTitle = "New conversation") {
   };
 }
 
-function initializeHistory() {
-  sessions = loadSessions();
+async function initializeHistory() {
+  const hasSession = Boolean(sessionStorage.getItem("nyayamithra_access_token"));
+  sessions = hasSession ? [] : loadSessions();
+  if (hasSession) {
+    try {
+      const response = await fetchApi("/api/conversations");
+      if (response.status === 401) {
+        sessionStorage.removeItem("nyayamithra_access_token");
+        localStorage.removeItem("nyayamithra_user");
+        sessions = loadSessions();
+      } else if (!response.ok) {
+        throw new Error("Could not load saved conversations.");
+      } else {
+        const data = await response.json();
+        sessions = (data.conversations || []).map((item) => ({
+          id: item.id,
+          title: item.title,
+          createdAt: item.createdAt,
+          updatedAt: item.updatedAt,
+          messages: [],
+        }));
+        if (historySyncStatus) historySyncStatus.textContent = "History sync is on";
+      }
+    } catch (error) {
+      if (historySyncStatus) {
+        historySyncStatus.textContent = error instanceof Error
+          ? error.message
+          : "Could not load saved conversations.";
+      }
+    }
+  }
+  const requestedSessionId = new URLSearchParams(location.search).get("conversation");
+  if (requestedSessionId && sessions.some((item) => item.id === requestedSessionId)) {
+    activeSessionId = requestedSessionId;
+  }
   if (!sessions.length) {
     const first = createSession();
     sessions.push(first);
@@ -205,8 +268,30 @@ function initializeHistory() {
     const latest = [...sessions].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
     activeSessionId = latest?.id || null;
   }
+  if (activeSessionId && sessionStorage.getItem("nyayamithra_access_token")) {
+    await loadRemoteSession(activeSessionId);
+  }
   renderHistory();
   renderActiveSession();
+  isHistoryReady = true;
+  if (newChatButton) newChatButton.disabled = false;
+  sendBtn.disabled = !userInput.value.trim();
+}
+
+async function loadRemoteSession(sessionId) {
+  try {
+    const response = await fetchApi(`/api/conversations/${encodeURIComponent(sessionId)}`);
+    if (!response.ok) throw new Error("Could not load this conversation.");
+    const conversation = await response.json();
+    const index = sessions.findIndex((item) => item.id === sessionId);
+    if (index !== -1) sessions[index] = conversation;
+  } catch (error) {
+    if (historySyncStatus) {
+      historySyncStatus.textContent = error instanceof Error
+        ? error.message
+        : "Could not load this conversation.";
+    }
+  }
 }
 
 function getActiveSession() {
@@ -239,18 +324,73 @@ function renderHistory() {
   chatHistoryEl.innerHTML = ordered
     .map((s) => {
       const cls = s.id === activeSessionId ? "history-item active" : "history-item";
-      return `<div class="${cls}" data-id="${s.id}">${esc(s.title || "New conversation")}</div>`;
+      return `<div class="${cls}" data-id="${esc(s.id)}">
+        <button type="button" class="history-open">${esc(s.title || "New conversation")}</button>
+        <button type="button" class="history-delete" aria-label="Delete conversation">×</button>
+      </div>`;
     })
     .join("");
 
-  chatHistoryEl.querySelectorAll(".history-item").forEach((el) => {
-    el.addEventListener("click", () => {
-      activeSessionId = el.dataset.id;
-      renderHistory();
-      renderActiveSession();
-      sidebar.classList.remove("open");
+  chatHistoryEl.querySelectorAll(".history-open").forEach((button) => {
+    button.addEventListener("click", () => {
+      activeSessionId = button.closest(".history-item").dataset.id;
+      void (async () => {
+        if (sessionStorage.getItem("nyayamithra_access_token")) {
+          await loadRemoteSession(activeSessionId);
+        }
+        renderHistory();
+        renderActiveSession();
+        sidebar.classList.remove("open");
+      })();
     });
   });
+  chatHistoryEl.querySelectorAll(".history-delete").forEach((button) => {
+    button.addEventListener("click", () => {
+      void deleteSession(button.closest(".history-item").dataset.id);
+    });
+  });
+}
+
+async function deleteSession(sessionId) {
+  const session = sessions.find((item) => item.id === sessionId);
+  if (!session || !window.confirm("Delete this conversation permanently?")) return;
+
+  if (sessionStorage.getItem("nyayamithra_access_token")) {
+    try {
+      const response = await fetchApi(`/api/conversations/${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => ({}));
+        throw new Error(errorBody.detail || "Could not delete this conversation.");
+      }
+    } catch (error) {
+      if (historySyncStatus) {
+        historySyncStatus.textContent = error instanceof Error
+          ? error.message
+          : "Could not delete this conversation.";
+      }
+      return;
+    }
+  }
+
+  sessions = sessions.filter((item) => item.id !== sessionId);
+  let createdNewSession = false;
+  if (activeSessionId === sessionId) {
+    if (sessions.length) activeSessionId = sessions[0].id;
+    else {
+      const newSession = createSession();
+      sessions.push(newSession);
+      activeSessionId = newSession.id;
+      createdNewSession = true;
+    }
+  }
+  saveSessions();
+  if (sessionStorage.getItem("nyayamithra_access_token") && !createdNewSession) {
+    await loadRemoteSession(activeSessionId);
+  }
+  renderHistory();
+  renderActiveSession();
 }
 
 function renderActiveSession() {
@@ -280,6 +420,10 @@ function buildApiHistory(session) {
 }
 
 function doSend() {
+  if (!isHistoryReady) {
+    if (historySyncStatus) historySyncStatus.textContent = "Loading conversation history…";
+    return;
+  }
   const text = userInput.value.trim();
   if (!text || isWaiting) return;
   userInput.value = "";
@@ -330,7 +474,10 @@ async function sendMessage(text, displayText = text) {
         history: buildApiHistory(session),
       }),
     });
-    if (!res.ok) throw new Error();
+    if (!res.ok) {
+      const errorBody = await res.json().catch(() => ({}));
+      throw new Error(errorBody.detail || errorBody.message || "The legal assistant is unavailable.");
+    }
 
     const data = await res.json();
     typingIndicator.classList.add("hidden");
@@ -342,22 +489,9 @@ async function sendMessage(text, displayText = text) {
       payload: data,
       time: Date.now(),
     });
-  } catch {
+  } catch (error) {
     typingIndicator.classList.add("hidden");
-    const fallback = {
-      answer:
-        "Backend not connected. Local: run `python -m uvicorn main:app --port 8000`. Production: open this page with `?api=https://your-backend-url` once.",
-      laws_cited: [],
-      suggested_actions: [],
-      confidence: 0,
-    };
-    addBotMsg(fallback);
-    session.messages.push({
-      role: "assistant",
-      content: fallback.answer,
-      payload: fallback,
-      time: Date.now(),
-    });
+    addErrorMsg(error instanceof Error ? error.message : "The legal assistant is unavailable.");
   }
 
   touchSession(session);
@@ -409,6 +543,20 @@ function addBotMsg(d, timeMs = Date.now()) {
   messagesList.appendChild(row);
 }
 
+function addErrorMsg(message) {
+  const row = document.createElement("div");
+  row.className = "message-row bot";
+  const body = document.createElement("div");
+  body.className = "msg-body";
+  const bubble = document.createElement("div");
+  bubble.className = "msg-bubble";
+  bubble.setAttribute("role", "alert");
+  bubble.textContent = `${message} Your question is still in this conversation; please retry when the service is available.`;
+  body.appendChild(bubble);
+  row.appendChild(body);
+  messagesList.appendChild(row);
+}
+
 function scrollBottom() {
   setTimeout(() => {
     messagesArea.scrollTop = messagesArea.scrollHeight;
@@ -416,7 +564,12 @@ function scrollBottom() {
 }
 
 function esc(s) {
-  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function setAttachment(fileInfo) {
@@ -425,6 +578,7 @@ function setAttachment(fileInfo) {
   if (!fileInfo) {
     attachmentBar.classList.add("hidden");
     attachmentBar.innerHTML = "";
+    if (attachmentStatus) attachmentStatus.textContent = "";
     return;
   }
   attachmentBar.classList.remove("hidden");

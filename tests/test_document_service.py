@@ -25,6 +25,8 @@ def test_list_templates_returns_all_thirteen():
     for t in templates:
         assert t["title"]
         assert t["act"]
+        assert t["fields"]
+        assert all(field["id"] and field["label"] for field in t["fields"])
 
 
 def test_wrongful_termination_document_contains_key_fields():

@@ -105,6 +105,22 @@ body { display: flex; flex-direction: column; padding-top: 74px; }
   letter-spacing: 0.06em; opacity: 0.9;
 }
 
+.document-disclaimer,
+.doc-status {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.document-disclaimer {
+  margin: -16px 0 20px;
+}
+
+.doc-status {
+  min-height: 20px;
+  margin-top: 10px;
+}
+
 .doc-lang-wrap { flex-shrink: 0; min-width: 140px; }
 .doc-lang-wrap label {
   display: block; font-family: var(--font-mono); font-size: 9px;

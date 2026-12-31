@@ -87,12 +87,12 @@ let currentFilter = 'all';
 let allResults = [];
 let activeResults = [];
 let activeLocation = '';
+let activeLocationCenter = null;
 
 const mapPlaceholder = document.getElementById('mapPlaceholder');
 const mapContainer = document.getElementById('mapContainer');
 let map = null;
 let markersLayer = null;
-const geocodeCache = new Map();
 
 function initMap() {
   if (map || typeof L === 'undefined' || !mapContainer) return;
@@ -136,27 +136,15 @@ function parseLatLng(text) {
   return { lat: Number(m[1]), lon: Number(m[2]) };
 }
 
-async function geocodeQuery(query) {
-  const key = String(query || '').trim().toLowerCase();
-  if (!key) return null;
-  if (geocodeCache.has(key)) return geocodeCache.get(key);
-  try {
-    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=${encodeURIComponent(query)}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('geocode failed');
-    const data = await res.json();
-    const first = Array.isArray(data) ? data[0] : null;
-    const point = first ? { lat: Number(first.lat), lon: Number(first.lon) } : null;
-    geocodeCache.set(key, point);
-    return point;
-  } catch {
-    geocodeCache.set(key, null);
-    return null;
-  }
-}
-
-async function enrichForMap(list, locationLabel) {
-  const locPoint = parseLatLng(locationLabel) || await geocodeQuery(locationLabel || 'India');
+function enrichForMap(list, center) {
+  const centerPoint = center
+    ? { lat: Number(center.lat), lon: Number(center.lon) }
+    : null;
+  const locPoint = centerPoint
+    && Number.isFinite(centerPoint.lat)
+    && Number.isFinite(centerPoint.lon)
+    ? centerPoint
+    : null;
   const enriched = list.map((item) => ({
     ...item,
     _coord: Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon))
@@ -166,11 +154,11 @@ async function enrichForMap(list, locationLabel) {
   return { locationPoint: locPoint, items: enriched };
 }
 
-async function updateMap(list, locationLabel) {
+function updateMap(list, locationLabel, center) {
   initMap();
   if (!map || !markersLayer) return;
 
-  const { locationPoint, items } = await enrichForMap(list, locationLabel);
+  const { locationPoint, items } = enrichForMap(list, center);
   showMap();
   markersLayer.clearLayers();
 
@@ -217,7 +205,11 @@ function applyFiltersAndSort() {
   }
   activeResults = list;
   renderCards(activeResults);
-  updateMap(activeResults, activeLocation || document.getElementById('locationInput')?.value.trim() || 'India');
+  updateMap(
+    activeResults,
+    activeLocation || document.getElementById('locationInput')?.value.trim() || 'India',
+    activeLocationCenter
+  );
 }
 
 // Filter buttons
@@ -236,13 +228,20 @@ document.getElementById('locationInput')?.addEventListener('keydown', e => { if 
 
 // Locate
 document.getElementById('locateBtn')?.addEventListener('click', () => {
-  if (!navigator.geolocation) return alert('Geolocation not supported in this browser.');
+  const status = document.getElementById('searchStatus');
+  if (!navigator.geolocation) {
+    if (status) status.textContent = 'Location access is not supported in this browser. Enter a location manually.';
+    return;
+  }
   navigator.geolocation.getCurrentPosition(
     pos => {
       document.getElementById('locationInput').value = `${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`;
       doSearch();
     },
-    () => alert('Could not get your location. Please enter it manually.')
+    () => {
+      if (status) status.textContent = 'Could not access your location. Check browser permission or enter it manually.';
+    },
+    { enableHighAccuracy: false, maximumAge: 300000, timeout: 10000 }
   );
 });
 
@@ -259,6 +258,7 @@ async function doSearch() {
     return;
   }
   activeLocation = loc;
+  activeLocationCenter = null;
   if (status) status.textContent = 'Searching Google Places for services within 50 km…';
   try {
     const res = await fetchApi(`/api/legal-aid/search?location=${encodeURIComponent(loc)}&type=all`);
@@ -272,6 +272,7 @@ async function doSearch() {
       throw new Error('The location search service is updating. Please try again shortly.');
     }
     allResults = normalizeResults(data.results);
+    activeLocationCenter = data.center;
     if (status) {
       status.textContent = allResults.length
         ? `Showing Google Places results within ${data.radius_km} km. Distances are straight-line; check Maps for phone and hours.`
@@ -312,11 +313,16 @@ function renderCards(list) {
         ${r.extra ? `<span>ℹ️ ${esc(r.extra)}</span>` : ''}
       </div>
       <div class="aid-card-actions">
-        ${r.phone ? `<a href="tel:${esc(r.phone)}" class="aid-btn call">📞 ${esc(r.phone)}</a>` : ''}
+        ${safePhone(r.phone) ? `<a href="tel:${safePhone(r.phone)}" class="aid-btn call">📞 ${esc(r.phone)}</a>` : ''}
         <button class="aid-btn directions" data-place-name="${esc(r.name)}">🗺 Directions</button>
         <button class="aid-btn chat-ref" onclick="window.location='chat.html'">💬 Ask AI First</button>
       </div>
     </div>`).join('');
+}
+
+function safePhone(value) {
+  const phone = String(value || '').replace(/[^\d+]/g, '');
+  return /^\+?\d{7,15}$/.test(phone) ? phone : '';
 }
 
 function label(type) {

@@ -9,7 +9,9 @@ AI-powered legal assistance for every Indian citizen. Free, multilingual, always
 ```
 NyayaMitran/
 ├── main.py                      # FastAPI app (auth, chat, documents, legal aid)
-├── document_service.py          # 13 legal document templates + drafting
+├── migrate.py                   # Apply checked-in PostgreSQL schema migrations
+├── migrations/                  # Versioned account and conversation schema
+├── document_service.py          # 13 English legal document templates + drafting
 ├── llm_service.py               # Hugging Face / OpenAI / rule-based + translation
 ├── rag_service.py               # Vector search (FAISS) + keyword fallback
 ├── build_indian_laws_dataset.py # Scrape/build the legal knowledge JSON
@@ -59,61 +61,30 @@ Optional flags:
 .\start.bat -EnableOfflineLanguages -ForceOfflinePackInstall
 ```
 
-### Deploy Backend on Fly.io
+### Configure and run locally
 
 ```bash
-# Install and login once
-fly auth login
-
-# Create app (if not already created)
-fly launch --no-deploy
-
-# Set Netlify frontend origin for CORS
-fly secrets set ALLOWED_ORIGINS=https://nyayamithra.netlify.app
-
-# Deploy
-fly deploy
-```
-
-For Render deployment, set `GOOGLE_MAPS_API_KEY` in the service's Environment settings.
-Enable Places API (New), keep the key server-side, and restrict it to the Places API.
-
-After deploy, update frontend backend URL once:
-
-`https://nyayamithra.netlify.app/?api=https://<your-fly-app>.fly.dev`
-
-### 1. Frontend (no build needed)
-
-```bash
-# Serve with any static server:
-cd frontend
-python -m http.server 3000
-# Open http://localhost:3000
-```
-
-Or with VS Code **Live Server** extension.
-
-### 2. Backend
-
-```bash
-cd backend
-
 # Create virtual environment
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
 
 # Install dependencies
 pip install -r requirements.txt
 
 # Copy and configure environment
-cp .env.example .env
+cp .env.example .env             # Windows: Copy-Item .env.example .env
 # Edit .env with your API keys
 
-# Run server
+# Apply database schema when DATABASE_URL_UNPOOLED is configured
+python migrate.py
+
+# Run backend and static frontend together
 uvicorn main:app --reload --port 8000
 ```
 
-API docs available at: **http://localhost:8000/api/docs**
+Open **http://localhost:8000**. API docs are at **http://localhost:8000/api/docs**.
+
+For production, deploy the static frontend to Vercel and the API to Render. Configure Render's `DATABASE_URL` and `DATABASE_URL_UNPOOLED` (Neon pooled and direct connection strings), and set `GOOGLE_MAPS_API_KEY` to enable nearby-service search. `ALLOWED_ORIGINS` defaults to the current Vercel site origin; update it if you change domains. Render runs `migrate.py` before each build; schema migrations use the direct connection. Keep database credentials and provider API keys server-side. The document generator currently produces English drafts only; the UI and API explicitly reject other requested document languages rather than presenting untranslated text as translated.
 
 ---
 
@@ -126,7 +97,7 @@ python -m ruff check .      # lint
 python -m ruff format .     # format
 ```
 
-The test suite covers document generation (all 13 templates + fallback) and the API (health, templates, document generation, auth including legacy password-hash migration, and corpus coverage). CI (`.github/workflows/ci.yml`) runs lint, format check, and tests on Python 3.11/3.12/3.13.
+The test suite covers document generation (all 13 templates) and the API (health, templates, document generation, auth sessions, user-owned conversations, account deletion, legacy password-hash migration, legal-aid lookup, and corpus coverage). CI (`.github/workflows/ci.yml`) runs lint, format check, and tests on Python 3.11/3.12/3.13.
 
 ---
 
@@ -150,7 +121,7 @@ To enable full vector search:
 pip install faiss-cpu sentence-transformers
 ```
 
-Add legal knowledge JSON files to `backend/data/`:
+Add legal knowledge JSON files to `data/`:
 
 ```json
 [
@@ -226,6 +197,8 @@ pip install -r requirements.txt
 ```bash
 python install_offline_language_packs.py --langs hi,bn,ta,te,mr,gu,kn,ml,or,pa,ur
 ```
+
+Docker and Render builds install Hindi, Bengali, and Urdu packs automatically and set the Argos package directory for both build and runtime.
 
 3. Force offline translation mode:
 

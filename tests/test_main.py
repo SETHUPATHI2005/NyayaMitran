@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,13 +16,45 @@ def client(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     (tmp_path / "users.json").write_text("{}", encoding="utf-8")
-    return TestClient(app_module.app)
+    with TestClient(app_module.app) as test_client:
+        yield test_client
 
 
 def test_health(client):
     resp = client.get("/api/health")
     assert resp.status_code == 200
     assert resp.json() == {"status": "ok"}
+
+
+def test_production_startup_requires_persistent_database(monkeypatch):
+    monkeypatch.setattr(app_module, "APP_ENV", "production")
+    monkeypatch.setattr(app_module, "cors_origins", ["https://example.com"])
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL is required"):
+        with TestClient(app_module.app):
+            pass
+
+
+def test_production_startup_rejects_wildcard_cors(monkeypatch):
+    monkeypatch.setattr(app_module, "APP_ENV", "production")
+    monkeypatch.setattr(app_module, "cors_origins", ["*", "https://example.com"])
+
+    with pytest.raises(RuntimeError, match="ALLOWED_ORIGINS"):
+        with TestClient(app_module.app):
+            pass
+
+
+def test_invalid_local_user_data_blocks_database_migration(tmp_path, monkeypatch):
+    users_file = tmp_path / "users.json"
+    users_file.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(app_module, "APP_ENV", "development")
+    monkeypatch.setattr(app_module, "USERS_FILE", users_file)
+    monkeypatch.setattr(app_module, "_database_url", lambda: "postgresql://test")
+    monkeypatch.setattr(app_module, "_check_database_schema", lambda: None)
+
+    with pytest.raises(TypeError, match="Local user data must be a JSON object"):
+        app_module.migrate_users_to_database()
 
 
 def test_document_templates_endpoint(client):
@@ -32,6 +65,8 @@ def test_document_templates_endpoint(client):
     ids = {t["id"] for t in templates}
     assert "wrongful_termination" in ids
     assert "rti_application" in ids
+    wrongful = next(template for template in templates if template["id"] == "wrongful_termination")
+    assert any(field["id"] == "designation" and field["required"] for field in wrongful["fields"])
 
 
 def test_document_generate_wrongful_termination(client):
@@ -77,19 +112,43 @@ def test_document_generate_rti(client):
     assert "RTI Application" in resp.json()["document"]
 
 
-def test_document_generate_unknown_template_falls_back(client):
+def test_document_generate_unknown_template_is_rejected(client):
     resp = client.post(
         "/api/document/generate",
         json={"template": "does_not_exist", "fields": {"name": "Test User"}, "language": "en"},
     )
-    assert resp.status_code == 200
-    assert "does_not_exist" in resp.json()["document"]
+    assert resp.status_code == 404
+
+
+def test_document_generation_rejects_untranslated_languages(client):
+    response = client.post(
+        "/api/document/generate",
+        json={"template": "wrongful_termination", "fields": {}, "language": "hi"},
+    )
+
+    assert response.status_code == 422
+    assert "English only" in response.json()["detail"]
+
+
+def test_document_generate_requires_required_fields(client):
+    response = client.post(
+        "/api/document/generate",
+        json={"template": "wrongful_termination", "fields": {"name": "Test User"}},
+    )
+
+    assert response.status_code == 422
+    assert "Company / Employer Name" in response.json()["detail"]
 
 
 def test_register_and_login(client):
     reg = client.post(
         "/api/auth/register",
-        json={"full_name": "Test User", "email": "test@example.com", "password": "secret123"},
+        json={
+            "full_name": "Test User",
+            "email": "test@example.com",
+            "password": "secret123",
+            "data_consent": True,
+        },
     )
     assert reg.status_code == 200
     assert reg.json()["success"] is True
@@ -97,7 +156,12 @@ def test_register_and_login(client):
     # Duplicate registration should fail.
     dup = client.post(
         "/api/auth/register",
-        json={"full_name": "Test User", "email": "test@example.com", "password": "secret123"},
+        json={
+            "full_name": "Test User",
+            "email": "test@example.com",
+            "password": "secret123",
+            "data_consent": True,
+        },
     )
     assert dup.status_code == 409
 
@@ -108,12 +172,31 @@ def test_register_and_login(client):
     assert login.status_code == 200
     assert login.json()["success"] is True
     assert login.json()["user"]["email"] == "test@example.com"
+    assert login.json()["access_token"]
+
+
+def test_registration_requires_data_storage_consent(client):
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Test User",
+            "email": "consent@example.com",
+            "password": "secret123",
+        },
+    )
+
+    assert response.status_code == 422
 
 
 def test_login_wrong_password(client):
     client.post(
         "/api/auth/register",
-        json={"full_name": "Test User", "email": "user@example.com", "password": "correctpass"},
+        json={
+            "full_name": "Test User",
+            "email": "user@example.com",
+            "password": "correctpass",
+            "data_consent": True,
+        },
     )
     bad = client.post(
         "/api/auth/login",
@@ -128,6 +211,16 @@ def test_laws_coverage_endpoint(client):
     data = resp.json()
     assert "total_records" in data
     assert "topics" in data
+
+
+def test_chat_rejects_unsupported_language(client):
+    response = client.post(
+        "/api/chat",
+        json={"message": "What are my rights?", "language": "unknown"},
+    )
+
+    assert response.status_code == 422
+    assert "supported response language" in response.json()["detail"]
 
 
 def test_legal_aid_search_returns_and_filters_mapped_locations(client, monkeypatch):
@@ -197,3 +290,113 @@ def test_legacy_password_upgrades_to_bcrypt(client, tmp_path):
 
     bad = client.post("/api/auth/login", json={"email": email, "password": "wrongpass"})
     assert bad.status_code == 401
+
+
+def test_account_session_and_conversation_access_are_user_scoped(client):
+    first_account = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "First User",
+            "email": "first@example.com",
+            "password": "securepass1",
+            "data_consent": True,
+        },
+    )
+    first_token = first_account.json()["access_token"]
+    first_auth = {"Authorization": f"Bearer {first_token}"}
+    conversation_id = "s_123_test"
+    saved = client.put(
+        f"/api/conversations/{conversation_id}",
+        headers=first_auth,
+        json={
+            "title": "Work issue",
+            "messages": [{"role": "user", "content": "I was not paid."}],
+        },
+    )
+    assert saved.status_code == 200
+    assert client.get("/api/auth/me", headers=first_auth).json()["user"]["email"] == (
+        "first@example.com"
+    )
+
+    second_account = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Second User",
+            "email": "second@example.com",
+            "password": "securepass2",
+            "data_consent": True,
+        },
+    )
+    second_auth = {"Authorization": f"Bearer {second_account.json()['access_token']}"}
+    assert (
+        client.get(f"/api/conversations/{conversation_id}", headers=second_auth).status_code == 404
+    )
+
+    conversation = client.get(f"/api/conversations/{conversation_id}", headers=first_auth)
+    assert conversation.status_code == 200
+    assert conversation.json()["messages"][0]["content"] == "I was not paid."
+
+
+def test_existing_account_must_accept_before_history_is_saved(client):
+    registration = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Existing User",
+            "email": "existing@example.com",
+            "password": "securepass1",
+            "data_consent": True,
+        },
+    )
+    users = json.loads(Path("users.json").read_text(encoding="utf-8"))
+    users["existing@example.com"].pop("data_consent_at")
+    Path("users.json").write_text(json.dumps(users), encoding="utf-8")
+    headers = {"Authorization": f"Bearer {registration.json()['access_token']}"}
+    payload = {"title": "Private", "messages": [{"role": "user", "content": "Sensitive"}]}
+
+    refused = client.put("/api/conversations/existing_1", headers=headers, json=payload)
+    assert refused.status_code == 403
+
+    consent = client.post(
+        "/api/auth/data-consent",
+        headers=headers,
+        json={"data_consent": True},
+    )
+    assert consent.status_code == 200
+    assert (
+        client.put("/api/conversations/existing_1", headers=headers, json=payload).status_code
+        == 200
+    )
+
+
+def test_logout_revokes_session_and_account_deletion_removes_data(client):
+    registration = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Delete Me",
+            "email": "delete@example.com",
+            "password": "securepass1",
+            "data_consent": True,
+        },
+    )
+    token = registration.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    client.put(
+        "/api/conversations/to_delete",
+        headers=headers,
+        json={"title": "Private", "messages": []},
+    )
+
+    deleted = client.request(
+        "DELETE",
+        "/api/auth/account",
+        headers=headers,
+        json={"password": "securepass1"},
+    )
+    assert deleted.status_code == 200
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
+    assert json.loads(Path("conversations.json").read_text(encoding="utf-8")) == {}
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "delete@example.com", "password": "securepass1"},
+    )
+    assert login.status_code == 401

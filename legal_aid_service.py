@@ -14,7 +14,9 @@ USER_AGENT = "NyayaMithra/1.0 (https://nyayamithra-web.vercel.app)"
 SEARCH_RADIUS_METERS = 50_000
 MAX_RESULTS_PER_CATEGORY = 10
 FIELD_MASK = (
-    "places.id,places.displayName,places.formattedAddress,places.location,places.businessStatus"
+    "places.id,places.displayName,places.formattedAddress,places.location,"
+    "places.businessStatus,places.nationalPhoneNumber,"
+    "places.regularOpeningHours.weekdayDescriptions"
 )
 
 CATEGORY_QUERIES = {
@@ -132,14 +134,15 @@ def _search_category(
         if distance > SEARCH_RADIUS_METERS / 1000:
             continue
         place_id = place.get("id", "")
+        opening_hours = (place.get("regularOpeningHours") or {}).get("weekdayDescriptions") or []
         results.append(
             {
                 "type": category,
                 "name": name,
                 "addr": place.get("formattedAddress", "Address not provided by Google Places"),
-                "hours": "Hours not listed",
+                "hours": "; ".join(opening_hours) if opening_hours else "Hours not listed",
                 "extra": "Temporarily closed" if business_status == "CLOSED_TEMPORARILY" else "",
-                "phone": "",
+                "phone": place.get("nationalPhoneNumber", ""),
                 "lat": coordinates[0],
                 "lon": coordinates[1],
                 "distance_km": round(distance, 2),

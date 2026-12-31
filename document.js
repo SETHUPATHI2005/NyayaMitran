@@ -45,7 +45,7 @@ const TEMPLATES = {
     fields: [
       { id:'name',   label:'Your Full Name',         required:true },
       { id:'company',label:'Company / Employer Name',required:true },
-      { id:'desig',  label:'Designation',            required:true },
+      { id:'designation',  label:'Designation',      required:true },
       { id:'joined', label:'Date of Joining',        type:'date',required:true },
       { id:'terminated', label:'Date of Termination',type:'date',required:true },
       { id:'notice', label:'Notice Given',           type:'select', opts:['No notice given','1–7 days','8–15 days','16–29 days'] },
@@ -71,7 +71,7 @@ const TEMPLATES = {
       { id:'name',    label:'Employee Name',    required:true },
       { id:'uan',     label:'UAN Number',       placeholder:'Universal Account Number' },
       { id:'employer',label:'Employer Name',    required:true },
-      { id:'type',    label:'Grievance Type',   type:'select', opts:['PF not deposited','ESI not registered','PF withdrawal denied','Incorrect PF amount'] },
+      { id:'type',    label:'Grievance Type',   type:'select', required:true, opts:['PF not deposited','ESI not registered','PF withdrawal denied','Incorrect PF amount'] },
       { id:'period',  label:'Period',           required:true, placeholder:'e.g. April–October 2024' },
       { id:'amount',  label:'Amount (₹)',        placeholder:'Leave blank if unknown' }
     ]
@@ -114,11 +114,11 @@ const TEMPLATES = {
   },
   online_fraud: {
     title: 'Online Fraud Complaint',
-    desc: 'Under IT Act 2000 + IPC Section 420',
+    desc: 'Under the Information Technology Act, 2000 and Bharatiya Nyaya Sanhita, 2023',
     fields: [
       { id:'name',   label:'Your Name',       required:true },
       { id:'phone',  label:'Your Phone',      required:true },
-      { id:'type',   label:'Fraud Type',      type:'select', opts:['Online Shopping Fraud','UPI / Banking Fraud','Investment Scam','Job Fraud','Other'] },
+      { id:'type',   label:'Fraud Type',      type:'select', required:true, opts:['Online Shopping Fraud','UPI / Banking Fraud','Investment Scam','Job Fraud','Other'] },
       { id:'date',   label:'Date of Fraud',   type:'date', required:true },
       { id:'amount', label:'Amount Lost (₹)', required:true },
       { id:'details',label:'Details',         type:'textarea', required:true }
@@ -131,8 +131,8 @@ const TEMPLATES = {
       { id:'name',       label:'Aggrieved Person Name',  required:true },
       { id:'address',    label:'Current Address',        type:'textarea', required:true },
       { id:'respondent', label:'Respondent Name',        required:true },
-      { id:'relation',   label:'Relation',               type:'select', opts:['Husband','Father-in-law','Brother-in-law','Other'] },
-      { id:'type',       label:'Type of Violence',       type:'select', opts:['Physical','Verbal / Emotional','Economic','Multiple'] },
+      { id:'relation',   label:'Relation',   type:'select', required:true, opts:['Husband','Father-in-law','Brother-in-law','Other'] },
+      { id:'type',       label:'Type of Violence', type:'select', required:true, opts:['Physical','Verbal / Emotional','Economic','Multiple'] },
       { id:'incident',   label:'Incident Details',       type:'textarea', required:true },
       { id:'relief',     label:'Relief Sought',          type:'select', opts:['Protection Order','Residence Order','Monetary Relief','All of the above'] }
     ]
@@ -164,7 +164,7 @@ const TEMPLATES = {
   },
   police_complaint: {
     title: 'Police Complaint (FIR Request)',
-    desc: 'Under CrPC Section 154',
+    desc: 'Under the Bharatiya Nagarik Suraksha Sanhita, 2023 — Section 173',
     fields: [
       { id:'name',    label:'Complainant Name',    required:true },
       { id:'address', label:'Address',             type:'textarea', required:true },
@@ -183,7 +183,7 @@ const TEMPLATES = {
       { id:'landlord', label:'Landlord Name',      required:true },
       { id:'tenant',   label:'Tenant Name',        required:true },
       { id:'property', label:'Property Address',   type:'textarea', required:true },
-      { id:'reason',   label:'Reason for Eviction',type:'select', opts:['Non-payment of rent','Expiry of agreement','Personal use','Misuse of property'] },
+      { id:'reason',  label:'Reason for Eviction',type:'select', required:true, opts:['Non-payment of rent','Expiry of agreement','Personal use','Misuse of property'] },
       { id:'vacate_by',label:'Vacate By Date',     type:'date', required:true }
     ]
   },
@@ -195,7 +195,7 @@ const TEMPLATES = {
       { id:'landlord', label:'Landlord Name',      required:true },
       { id:'property', label:'Property Address',   type:'textarea', required:true },
       { id:'rent',     label:'Agreed Rent (₹/month)', required:true },
-      { id:'dispute',  label:'Dispute Type',       type:'select', opts:['Excessive rent demanded','Security deposit not returned','Essential services cut','Illegal eviction attempt'] },
+      { id:'dispute',  label:'Dispute Type',       type:'select', required:true, opts:['Excessive rent demanded','Security deposit not returned','Essential services cut','Illegal eviction attempt'] },
       { id:'details',  label:'Details',            type:'textarea', required:true }
     ]
   }
@@ -283,7 +283,11 @@ document.getElementById('generateBtn')?.addEventListener('click', async () => {
 
   const btnText = document.getElementById('generateBtnText');
   const spinner = document.getElementById('generateSpinner');
+  const generateButton = document.getElementById('generateBtn');
+  const status = document.getElementById('docStatus');
   btnText.textContent = 'Generating…'; spinner.classList.remove('hidden');
+  generateButton.disabled = true;
+  if (status) status.textContent = '';
 
   // Collect fields
   const values = {};
@@ -295,29 +299,32 @@ document.getElementById('generateBtn')?.addEventListener('click', async () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ template: currentTemplate, fields: values, language: lang })
     });
-    if (!res.ok) throw new Error();
+    if (!res.ok) {
+      const errorBody = await res.json().catch(() => ({}));
+      const detail = Array.isArray(errorBody.detail)
+        ? errorBody.detail.map((item) => item.msg).join(' ')
+        : errorBody.detail;
+      throw new Error(detail || 'Document generation is unavailable.');
+    }
     const data = await res.json();
+    if (typeof data.document !== 'string' || !data.document.trim()) {
+      throw new Error('The document service returned an empty draft.');
+    }
     showPreview(data.document);
-  } catch {
-    showPreview(generateLocal(tpl, values));
+    if (status) status.textContent = 'Draft generated. Review it carefully before use.';
+  } catch (error) {
+    clearPreview();
+    if (status) {
+      status.textContent = error instanceof Error
+        ? error.message
+        : 'Document generation failed. Please try again.';
+    }
   } finally {
-    btnText.textContent = 'Generate Document →'; spinner.classList.add('hidden');
+    btnText.textContent = 'Generate Document →';
+    spinner.classList.add('hidden');
+    generateButton.disabled = false;
   }
 });
-
-function generateLocal(tpl, v) {
-  const today = new Date().toLocaleDateString('en-IN', { day:'2-digit', month:'long', year:'numeric' });
-  const get = id => v[id] || '[Not provided]';
-  let doc = `DATE: ${today}\n\nTO,\n\nSUBJECT: ${tpl.title} — ${tpl.desc}\n\n`;
-  if (currentTemplate === 'rti_application') {
-    doc = `TO,\nThe Public Information Officer,\n${get('dept')}\n\nDATE: ${today}\n\nSUBJECT: Application for Information under RTI Act, 2005 — Section 6(1)\n\nI, ${get('name')}, residing at ${get('address')}, Phone: ${get('phone')}, hereby seek the following information:\n\n${get('info')}\n\nPeriod: ${get('period') || 'As applicable'}\nFee Mode: ${get('fee')}\n\nYours faithfully,\n${get('name')}\nDate: ${today}`;
-  } else {
-    tpl.fields.forEach(f => { if (v[f.id]) doc += `${f.label}: ${v[f.id]}\n`; });
-    const nameField = tpl.fields.find(f => ['name','complainant','tenant','applicant'].some(k => f.id.includes(k)));
-    doc += `\nYours faithfully,\n${nameField ? v[nameField.id] : '[Name]'}\nDate: ${today}`;
-  }
-  return doc;
-}
 
 function showPreview(text) {
   const body = document.getElementById('previewBody');
@@ -335,21 +342,39 @@ function clearPreview() {
 // ── PREVIEW ACTIONS ──
 document.getElementById('copyDocBtn')?.addEventListener('click', () => {
   const doc = document.querySelector('.preview-document');
-  if (doc) { navigator.clipboard.writeText(doc.textContent); }
+  const status = document.getElementById('docStatus');
+  if (!doc) return;
+  if (!navigator.clipboard?.writeText) {
+    if (status) status.textContent = 'Clipboard access is unavailable in this browser.';
+    return;
+  }
+  navigator.clipboard.writeText(doc.textContent)
+    .then(() => { if (status) status.textContent = 'Draft copied to clipboard.'; })
+    .catch(() => { if (status) status.textContent = 'Could not copy the draft. Check browser permissions.'; });
 });
 document.getElementById('downloadDocBtn')?.addEventListener('click', () => {
   const doc = document.querySelector('.preview-document');
   if (!doc) return;
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([doc.textContent], { type:'text/plain' }));
+  const url = URL.createObjectURL(new Blob([doc.textContent], { type:'text/plain;charset=utf-8' }));
+  a.href = url;
   a.download = `${currentTemplate}.txt`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 });
 document.getElementById('printDocBtn')?.addEventListener('click', () => {
   const doc = document.querySelector('.preview-document');
   if (!doc) return;
-  const w = window.open('', '_blank');
-  w.document.write(`<html><head><title>NyayaMithra Document</title><style>body{font-family:monospace;padding:48px;line-height:2;font-size:13px;white-space:pre-wrap}</style></head><body>${doc.textContent}</body></html>`);
-  w.document.close(); w.focus(); w.print();
+  const printWindow = window.open('', '_blank');
+  const status = document.getElementById('docStatus');
+  if (!printWindow) {
+    if (status) status.textContent = 'Allow pop-ups to print the draft.';
+    return;
+  }
+  printWindow.document.write('<!doctype html><html><head><title>NyayaMithra Draft</title><style>body{font-family:monospace;padding:48px;line-height:2;font-size:13px}pre{white-space:pre-wrap;word-break:break-word}</style></head><body><pre></pre></body></html>');
+  printWindow.document.close();
+  printWindow.document.querySelector('pre').textContent = doc.textContent;
+  printWindow.focus();
+  printWindow.print();
 });
 
 // ── CLEAR FORM ──
@@ -361,4 +386,32 @@ document.getElementById('clearFormBtn')?.addEventListener('click', () => {
 
 // ── INITIAL RENDER ──
 renderForm(currentTemplate);
+
+async function loadTemplateMetadata() {
+  const status = document.getElementById('docStatus');
+  try {
+    const response = await fetchApi('/api/document/templates');
+    if (!response.ok) throw new Error('Document templates are unavailable.');
+    const result = await response.json();
+    if (!Array.isArray(result.templates)) {
+      throw new Error('The document service returned invalid template data.');
+    }
+    result.templates.forEach(template => {
+      const localTemplate = TEMPLATES[template.id];
+      if (!localTemplate || !Array.isArray(template.fields)) return;
+      localTemplate.title = template.title;
+      localTemplate.desc = template.act;
+      localTemplate.fields = template.fields;
+    });
+    renderForm(currentTemplate);
+  } catch (error) {
+    if (status) {
+      status.textContent = error instanceof Error
+        ? error.message
+        : 'Document templates could not be loaded.';
+    }
+  }
+}
+
+loadTemplateMetadata();
 

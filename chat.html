@@ -60,6 +60,7 @@
       <option value="ur">Urdu</option>
     </select>
 <div class="sidebar-section-label">History</div>
+<div id="historySyncStatus" class="history-sync-status" aria-live="polite"></div>
     <div class="chat-history" id="chatHistory">
       <div class="history-item active">Current conversation</div>
     </div>
@@ -67,6 +68,7 @@
     <div class="sidebar-footer">
       <a href="document.html" class="sidebar-link">📄 Generate Document</a>
       <a href="aid.html" class="sidebar-link">📍 Find Legal Aid</a>
+      <a href="dashboard.html" class="sidebar-link">Account &amp; History</a>
     </div>
   </aside>
 
@@ -137,8 +139,9 @@
     <!-- Input area -->
     <div class="chat-input-area">
       <div class="input-disclaimer">NyayaMithran provides legal information, not legal advice. For serious matters, consult an advocate.</div>
+      <div id="attachmentStatus" class="attachment-status" role="status" aria-live="polite"></div>
       <div class="input-row">
-        <button class="input-btn" id="attachBtn" title="Attach document">📎</button>
+        <button class="input-btn" id="attachBtn" title="Attach text file (.txt/.md, up to 64 KB)">📎</button>
         <textarea
           id="userInput"
           class="chat-textarea"

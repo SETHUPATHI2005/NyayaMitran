@@ -70,15 +70,10 @@ def test_openai_generates_answer_in_selected_language(monkeypatch):
 
     def mock_create(*, model, messages, temperature, max_tokens):
         assert any(
-            message["role"] == "user"
-            and "RESPONSE LANGUAGE: Hindi" in message["content"]
+            message["role"] == "user" and "RESPONSE LANGUAGE: Hindi" in message["content"]
             for message in messages
         )
-        return SimpleNamespace(
-            choices=[
-                SimpleNamespace(message=SimpleNamespace(content="नमस्ते"))
-            ]
-        )
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="नमस्ते"))])
 
     monkeypatch.setitem(
         sys.modules,

@@ -1,41 +1,5 @@
-const API_CONFIG_KEY = 'nyayamithra_api_url';
-
-function apiBase() {
-  return String(window.NYAYAMITHRA_API || '').replace(/\/+$/, '');
-}
-
-function localFallbackApi() {
-  const isLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname) || window.location.protocol === 'file:';
-  return isLocal ? 'http://127.0.0.1:8000' : '';
-}
-
-function fallbackApi() {
-  return String(window.NYAYAMITHRA_DEFAULT_API || localFallbackApi() || '').replace(/\/+$/, '');
-}
-
-function persistApiBase(url) {
-  if (typeof window.setNyayaMithraApi === 'function') {
-    window.setNyayaMithraApi(url);
-    return;
-  }
-  if (!url) {
-    localStorage.removeItem(API_CONFIG_KEY);
-  } else {
-    localStorage.setItem(API_CONFIG_KEY, url);
-  }
-  window.NYAYAMITHRA_API = url;
-}
-
 async function fetchApi(path, init) {
-  const primary = apiBase();
-  try {
-    return await fetch(`${primary}${path}`, init);
-  } catch (err) {
-    const fallback = fallbackApi();
-    if (!fallback || fallback === primary) throw err;
-    persistApiBase(fallback);
-    return await fetch(`${fallback}${path}`, init);
-  }
+  return window.nyayaFetch(path, init);
 }
 
 function setMsg(text, ok = false) {
@@ -64,6 +28,8 @@ if (loginForm) {
         setMsg(data.message || 'Login failed.');
         return;
       }
+      if (!data.access_token) throw new Error('The server did not create a sign-in session.');
+      sessionStorage.setItem('nyayamithra_access_token', data.access_token);
       localStorage.setItem('nyayamithra_user', JSON.stringify(data.user));
       setMsg('Login successful. Redirecting...', true);
       setTimeout(() => { window.location.href = 'dashboard.html'; }, 800);
@@ -86,13 +52,20 @@ if (registerForm) {
       const res = await fetchApi('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ full_name, email, password })
+        body: JSON.stringify({
+          full_name,
+          email,
+          password,
+          data_consent: document.getElementById('data_consent').checked
+        })
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
         setMsg(data.message || 'Registration failed.');
         return;
       }
+      if (!data.access_token) throw new Error('The server did not create a sign-in session.');
+      sessionStorage.setItem('nyayamithra_access_token', data.access_token);
       localStorage.setItem('nyayamithra_user', JSON.stringify(data.user));
       setMsg('Registration successful. Redirecting...', true);
       setTimeout(() => { window.location.href = 'dashboard.html'; }, 900);

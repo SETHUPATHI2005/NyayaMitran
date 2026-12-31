@@ -144,7 +144,7 @@ TEMPLATE_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
     "online_fraud": {
         "title": "Online Fraud Complaint",
-        "act": "Information Technology Act, 2000 & Indian Penal Code Section 420",
+        "act": "Information Technology Act, 2000 & Bharatiya Nyaya Sanhita, 2023",
         "fields": [
             {"id": "name", "label": "Your Name", "required": True},
             {"id": "phone", "label": "Your Phone", "required": True},
@@ -251,7 +251,7 @@ TEMPLATE_REGISTRY: Dict[str, Dict[str, Any]] = {
     },
     "police_complaint": {
         "title": "Police Complaint (FIR Request)",
-        "act": "Code of Criminal Procedure, 1973 — Section 154",
+        "act": "Bharatiya Nagarik Suraksha Sanhita, 2023 — Section 173",
         "fields": [
             {"id": "name", "label": "Complainant Name", "required": True},
             {"id": "address", "label": "Address", "type": "textarea", "required": True},
@@ -336,6 +336,7 @@ def _header_block(title: str, act: str, today: str, language: str) -> List[str]:
         f"Document: {title}",
         f"Governing Law: {act}",
         f"Output Language: {language}",
+        "Draft only. Verify facts, applicable law, and local filing requirements before use.",
         "",
     ]
 
@@ -466,9 +467,41 @@ def generate_document(template: str, fields: Dict[str, Any], language: str = "en
     )
 
 
-def list_templates() -> List[Dict[str, str]]:
+def validate_document_fields(template: str, fields: Dict[str, Any]) -> None:
+    """Validate a document request before rendering user-provided information."""
+    meta = TEMPLATE_REGISTRY.get(template)
+    if meta is None:
+        raise ValueError("Choose a valid document template.")
+    field_ids = {field["id"] for field in meta["fields"]}
+    unknown_fields = set(fields) - field_ids
+    if unknown_fields:
+        raise ValueError("The request contains fields that do not belong to this template.")
+
+    invalid_values = [
+        field_id
+        for field_id, value in fields.items()
+        if not isinstance(value, str) or len(value) > 5_000
+    ]
+    if invalid_values:
+        raise ValueError("Document field values must be text no longer than 5,000 characters.")
+
+    missing_fields = [
+        field["label"]
+        for field in meta["fields"]
+        if field["required"] and not _field_value(fields, field["id"])
+    ]
+    if missing_fields:
+        raise ValueError(f"Complete the required fields: {', '.join(missing_fields)}")
+
+
+def list_templates() -> List[Dict[str, Any]]:
     """Return a list of available document templates with metadata."""
     return [
-        {"id": tid, "title": meta["title"], "act": meta["act"]}
+        {
+            "id": tid,
+            "title": meta["title"],
+            "act": meta["act"],
+            "fields": [dict(field) for field in meta["fields"]],
+        }
         for tid, meta in TEMPLATE_REGISTRY.items()
     ]

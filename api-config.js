@@ -29,5 +29,23 @@
     localStorage.setItem(KEY, normalized);
     window.NYAYAMITHRA_API = normalized;
   };
+
+  window.nyayaFetch = async function (path, init) {
+    var options = Object.assign({}, init || {});
+    var headers = new Headers(options.headers || {});
+    var token = sessionStorage.getItem("nyayamithra_access_token");
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    options.headers = headers;
+
+    var primary = clean(window.NYAYAMITHRA_API);
+    try {
+      return await fetch(`${primary}${path}`, options);
+    } catch (error) {
+      var secondary = clean(window.NYAYAMITHRA_DEFAULT_API);
+      if (!secondary || secondary === primary) throw error;
+      window.setNyayaMithraApi(secondary);
+      return await fetch(`${secondary}${path}`, options);
+    }
+  };
 })();
 

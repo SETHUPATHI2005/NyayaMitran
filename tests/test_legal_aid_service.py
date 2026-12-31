@@ -26,6 +26,8 @@ def _place(place_id, name, latitude, longitude):
         "formattedAddress": "Court Road, Bengaluru, Karnataka",
         "location": {"latitude": latitude, "longitude": longitude},
         "businessStatus": "OPERATIONAL",
+        "nationalPhoneNumber": "+91 80 1234 5678",
+        "regularOpeningHours": {"weekdayDescriptions": ["Monday: 9 am–5 pm"]},
     }
 
 
@@ -61,8 +63,8 @@ def test_search_returns_google_places_with_coordinates_and_distance(monkeypatch)
     closest = next(item for item in result["results"] if item["type"] == "legal_aid")
     assert closest["distance_km"] == 0
     assert closest["addr"] == "Court Road, Bengaluru, Karnataka"
-    assert closest["phone"] == ""
-    assert closest["hours"] == "Hours not listed"
+    assert closest["phone"] == "+91 80 1234 5678"
+    assert closest["hours"] == "Monday: 9 am–5 pm"
     assert len(calls) == len(legal_aid_service.CATEGORY_QUERIES)
     assert all(call[1]["headers"]["X-Goog-Api-Key"] == "test-key" for call in calls)
 

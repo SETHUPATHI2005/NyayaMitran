@@ -3,14 +3,16 @@ services:
     name: nyayamithra-api
     runtime: python
     plan: free
-    buildCommand: pip install -r requirements.txt && python install_offline_language_packs.py --langs hi,bn,ur
+    buildCommand: pip install -r requirements.txt && python migrate.py && python install_offline_language_packs.py --langs hi,bn,ur
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.9
+      - key: APP_ENV
+        value: production
       - key: ALLOWED_ORIGINS
-        sync: false
+        value: https://nyayamithra-web.vercel.app
       - key: DATABASE_URL
         sync: false
       - key: DATABASE_URL_UNPOOLED
@@ -19,3 +21,5 @@ services:
         sync: false
       - key: TRANSLATION_MODE
         value: hybrid
+      - key: ARGOS_PACKAGES_DIR
+        value: /opt/render/project/src/.argos-packages

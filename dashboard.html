@@ -48,6 +48,20 @@
           <div><span>Email</span><strong id="metaEmail">-</strong></div>
           <div><span>Status</span><strong>Active</strong></div>
         </div>
+        <button id="deleteAccountBtn" class="btn-danger" type="button">Delete account and saved data</button>
+        <p id="accountStatus" class="dash-sub" aria-live="polite"></p>
+        <div id="dataConsentPanel" class="data-consent-panel" hidden>
+          <p>Saved chat history is stored in your account. Review the <a href="privacy.html">Privacy Policy</a> before enabling it.</p>
+          <label><input id="dataConsentCheckbox" type="checkbox"/> I agree to save conversations to my account.</label>
+          <button id="acceptDataConsentBtn" class="btn-ghost" type="button">Enable saved history</button>
+        </div>
+      </article>
+
+      <article class="dash-card full">
+        <h2>Recent Conversations</h2>
+        <div id="recentConversations" class="recent-conversations" aria-live="polite">
+          Loading saved conversations…
+        </div>
       </article>
 
       <article class="dash-card full">
@@ -61,6 +75,7 @@
     </section>
   </main>
 
+  <script src="api-config.js"></script>
   <script src="dashboard.js"></script>
 </body>
 </html>

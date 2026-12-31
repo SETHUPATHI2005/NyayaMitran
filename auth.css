@@ -59,6 +59,23 @@
   border-color: rgba(255, 184, 0, 0.6);
 }
 
+.auth-form .consent-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.5;
+}
+
+.auth-form .consent-label input {
+  flex: 0 0 auto;
+  width: auto;
+  margin-top: 3px;
+}
+
+.consent-label a {
+  color: var(--gold-2);
+}
+
 .auth-msg {
   min-height: 20px;
   font-size: 13px;

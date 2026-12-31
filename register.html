@@ -24,7 +24,7 @@
   <main class="auth-wrap">
     <section class="auth-card">
       <h1>Create Account</h1>
-      <p>Register once to save your NyayaMithran access.</p>
+      <p>Create an account to save your conversations and access your legal support history.</p>
       <form id="registerForm" class="auth-form">
         <label for="full_name">Full Name</label>
         <input id="full_name" type="text" required minlength="2" placeholder="Your full name"/>
@@ -33,7 +33,13 @@
         <input id="email" type="email" required placeholder="you@example.com"/>
 
         <label for="password">Password</label>
-        <input id="password" type="password" required minlength="6" placeholder="At least 6 characters"/>
+        <input id="password" type="password" required minlength="8" placeholder="At least 8 characters"/>
+
+        <label class="consent-label">
+          <input id="data_consent" type="checkbox" required/>
+          I agree to the <a href="privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+          and understand my account and saved conversations are stored until I delete them.
+        </label>
 
         <button type="submit" class="btn-primary full-width">Register</button>
         <div id="authMsg" class="auth-msg"></div>
