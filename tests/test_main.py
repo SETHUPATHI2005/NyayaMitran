@@ -223,6 +223,51 @@ def test_chat_rejects_unsupported_language(client):
     assert "supported response language" in response.json()["detail"]
 
 
+def test_chat_translates_question_before_legal_retrieval(client, monkeypatch):
+    retrieved = {}
+    monkeypatch.setattr(
+        app_module.llm_service,
+        "translate_text",
+        lambda _text, source, target: (
+            "I need legal aid" if (source, target) == ("auto", "en") else ""
+        ),
+    )
+    monkeypatch.setattr(
+        app_module.rag_service,
+        "retrieve",
+        lambda question, top_k: retrieved.update(question=question, top_k=top_k) or [],
+    )
+    monkeypatch.setattr(
+        app_module.llm_service,
+        "generate_answer",
+        lambda **_kwargs: ("मदद उपलब्ध है।", [], 0.7),
+    )
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "मुझे कानूनी सहायता चाहिए", "language": "hi"},
+    )
+
+    assert response.status_code == 200
+    assert retrieved == {"question": "I need legal aid", "top_k": 5}
+    assert response.json()["language_code"] == "hi"
+
+
+def test_chat_surfaces_translation_outage(client, monkeypatch):
+    def fail_translation(*_args):
+        raise app_module.TranslationUnavailableError("translation service unavailable")
+
+    monkeypatch.setattr(app_module.llm_service, "translate_text", fail_translation)
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "मुझे कानूनी सहायता चाहिए", "language": "hi"},
+    )
+
+    assert response.status_code == 503
+    assert "Translation is temporarily unavailable" in response.json()["detail"]
+
+
 def test_legal_aid_search_returns_and_filters_mapped_locations(client, monkeypatch):
     monkeypatch.setattr(
         app_module,

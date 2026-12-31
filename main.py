@@ -28,7 +28,7 @@ from legal_aid_service import (
     PlacesLookupError,
 )
 from legal_aid_service import search_legal_aid as search_nearby_legal_aid
-from llm_service import LLMService
+from llm_service import LLMService, TranslationUnavailableError
 from rag_service import RAGService
 
 load_dotenv()
@@ -863,22 +863,26 @@ def delete_conversation(
 def chat(req: ChatRequest) -> JSONResponse:
     if req.language not in LANGUAGE_LABELS:
         raise HTTPException(status_code=422, detail="Choose a supported response language.")
-    context = rag_service.retrieve(req.message, top_k=5)
-    history_text = "\n".join(
-        f"{'User' if item.role == 'user' else 'Assistant'}: {item.content}"
-        for item in req.history[-10:]
-    )
-    # Pass the frontend language code (e.g. 'hi', 'en') directly to the LLM service.
-    # The LLM service will accept either a language label or an ISO code.
-    # Resolve language for debugging and pass through to LLM service
-    lang_code, lang_label = llm_service.resolve_language(req.language)
-    answer, laws_cited, confidence = llm_service.generate_answer(
-        question=req.message,
-        context=context,
-        history=history_text,
-        user_location=req.user_location,
-        response_language=req.language,
-    )
+    try:
+        retrieval_question = llm_service.translate_text(req.message, "auto", "en")
+        context = rag_service.retrieve(retrieval_question, top_k=5)
+        history_text = "\n".join(
+            f"{'User' if item.role == 'user' else 'Assistant'}: {item.content}"
+            for item in req.history[-10:]
+        )
+        lang_code, lang_label = llm_service.resolve_language(req.language)
+        answer, laws_cited, confidence = llm_service.generate_answer(
+            question=req.message,
+            context=context,
+            history=history_text,
+            user_location=req.user_location,
+            response_language=req.language,
+        )
+    except TranslationUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Translation is temporarily unavailable. Try again later or choose English.",
+        ) from exc
     return JSONResponse(
         {
             "answer": answer,

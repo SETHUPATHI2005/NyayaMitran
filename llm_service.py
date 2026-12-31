@@ -88,6 +88,31 @@ CODE_TO_LABEL = {
     "default": "English",
 }
 
+SCRIPT_RANGES = {
+    "as": ((0x0980, 0x09FF),),
+    "bn": ((0x0980, 0x09FF),),
+    "brx": ((0x0900, 0x097F),),
+    "doi": ((0x0900, 0x097F),),
+    "gu": ((0x0A80, 0x0AFF),),
+    "hi": ((0x0900, 0x097F),),
+    "kn": ((0x0C80, 0x0CFF),),
+    "ks": ((0x0600, 0x06FF), (0x0900, 0x097F)),
+    "kok": ((0x0900, 0x097F),),
+    "mai": ((0x0900, 0x097F),),
+    "ml": ((0x0D00, 0x0D7F),),
+    "mni": ((0xABC0, 0xABFF), (0x0980, 0x09FF)),
+    "mr": ((0x0900, 0x097F),),
+    "ne": ((0x0900, 0x097F),),
+    "or": ((0x0B00, 0x0B7F),),
+    "pa": ((0x0A00, 0x0A7F),),
+    "sa": ((0x0900, 0x097F),),
+    "sat": ((0x1C50, 0x1C7F), (0x0900, 0x097F)),
+    "sd": ((0x0600, 0x06FF), (0x0900, 0x097F)),
+    "ta": ((0x0B80, 0x0BFF),),
+    "te": ((0x0C00, 0x0C7F),),
+    "ur": ((0x0600, 0x06FF),),
+}
+
 
 PENALTY_GUIDE = {
     "Bharatiya Nyaya Sanhita, 2023": [
@@ -183,6 +208,10 @@ PENALTY_GUIDE = {
 }
 
 
+class TranslationUnavailableError(RuntimeError):
+    """Raised when the requested response language cannot be produced."""
+
+
 class LLMService:
     def __init__(self):
         self.use_hf = bool(HF_API_TOKEN)
@@ -221,11 +250,19 @@ class LLMService:
         logger.info("LLM: Requested language code=%s label=%s", code, label)
 
         if self.use_hf:
-            return self._hf_generate(question, context, history, user_location, label)
+            answer, laws, confidence = self._hf_generate(
+                question, context, history, user_location, label
+            )
         elif self.use_openai:
-            return self._openai_generate(question, context, history, user_location, label)
+            answer, laws, confidence = self._openai_generate(
+                question, context, history, user_location, label
+            )
+        else:
+            answer, laws, confidence = self._fallback_in_language(question, context, code)
 
-        return self._fallback_in_language(question, context, code)
+        if code != "en" and not self._has_response_script(answer, code):
+            answer = self._translate_if_needed(answer, code)
+        return answer, laws, confidence
 
     def resolve_language(self, response_language: str) -> Tuple[str, str]:
         """Return a tuple (iso_code, human_label) for a frontend language value.
@@ -441,29 +478,44 @@ USER QUESTION: {question} [/INST]"""
     def _translate_if_needed(self, text: str, response_language: str) -> str:
         # response_language may be an ISO code (e.g. 'hi', 'en') sent from frontend
         # or a language label (e.g. 'Hindi', 'English'). Accept both forms.
-        # If it's already an ISO-like code, use it directly; otherwise map the label.
-        if isinstance(response_language, str) and re.match(
-            r"^[a-z]{2,3}(-[A-Z]{2})?$", response_language
-        ):
-            lang_code = response_language.split("-")[0]
-        else:
-            lang_code = LANGUAGE_TO_CODE.get(response_language, "en")
-
+        lang_code, _ = self.resolve_language(response_language)
         if lang_code == "en":
             return text
-        if TRANSLATION_MODE in {"offline", "hybrid"}:
-            translated = self._translate_offline(text, from_code="en", to_code=lang_code)
+        translated = self._translate_text(text, "en", lang_code)
+        if self._has_response_script(translated, lang_code):
+            return translated
+        raise TranslationUnavailableError(
+            f"Translation to {CODE_TO_LABEL.get(lang_code, 'the requested language')} failed."
+        )
+
+    def translate_text(self, text: str, source_language: str, target_language: str) -> str:
+        """Translate a chat question for English-language legal retrieval."""
+        source_code = (
+            "auto" if source_language == "auto" else self.resolve_language(source_language)[0]
+        )
+        target_code, _ = self.resolve_language(target_language)
+        if source_code == "auto" and target_code == "en" and text.isascii():
+            return text
+        return self._translate_text(text, source_code, target_code)
+
+    def _translate_text(self, text: str, source_code: str, target_code: str) -> str:
+        if source_code == target_code:
+            return text
+        if source_code != "auto" and TRANSLATION_MODE in {"offline", "hybrid"}:
+            translated = self._translate_offline(text, from_code=source_code, to_code=target_code)
             if translated and translated.strip() != text.strip():
                 return translated
             if TRANSLATION_MODE == "offline":
-                return text
+                raise TranslationUnavailableError(
+                    f"Offline translation is not installed for {source_code} to {target_code}."
+                )
         try:
             resp = requests.get(
                 "https://translate.googleapis.com/translate_a/single",
                 params={
                     "client": "gtx",
-                    "sl": "en",
-                    "tl": lang_code,
+                    "sl": source_code,
+                    "tl": target_code,
                     "dt": "t",
                     "q": text,
                 },
@@ -478,13 +530,31 @@ USER QUESTION: {question} [/INST]"""
             status_code = getattr(getattr(exc, "response", None), "status_code", None)
             logger.warning(
                 "Fallback translation failed (%s); error=%s status=%s",
-                response_language,
+                f"{source_code}->{target_code}",
                 type(exc).__name__,
                 status_code,
             )
+            raise TranslationUnavailableError(
+                f"Translation from {source_code} to {target_code} is temporarily unavailable."
+            ) from exc
+        if source_code == "auto" and target_code == "en" and translated.strip() == text.strip():
             return text
-        else:
-            return translated or text
+        if not translated or translated.strip() == text.strip():
+            raise TranslationUnavailableError(
+                f"Translation from {source_code} to {target_code} returned no translated text."
+            )
+        return translated
+
+    @staticmethod
+    def _has_response_script(text: str, language_code: str) -> bool:
+        ranges = SCRIPT_RANGES.get(language_code, ())
+        letters = [character for character in text if character.isalpha()]
+        if not letters:
+            return True
+        matching_letters = sum(
+            any(start <= ord(character) <= end for start, end in ranges) for character in letters
+        )
+        return matching_letters >= max(2, (len(letters) + 9) // 10)
 
     def _translate_offline(self, text: str, from_code: str, to_code: str) -> str:
         """Translate using local Argos packages. Returns empty string if unavailable."""
